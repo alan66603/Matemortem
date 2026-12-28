@@ -60,7 +60,7 @@ def test_foreign_origin_is_rejected(client):
 
 
 def test_local_origin_is_allowed(client):
-    resp = client.get("/api/status", headers={"Origin": "http://127.0.0.1:8765"})
+    resp = client.get("/api/status", headers={"Origin": "http://127.0.0.1:8631"})
     assert resp.status_code == 200
 
 

@@ -110,3 +110,17 @@ def test_reanalyze_requeues(dbfile, capsys):
     _run(dbfile, "worker", "--no-engine")
     assert _run(dbfile, "worker", "--no-engine", "--reanalyze", "1") == 0
     assert "1 analyzed" in capsys.readouterr().out.splitlines()[-1]
+
+
+def test_serve_uses_the_port_setting(dbfile, monkeypatch):
+    import uvicorn
+
+    seen = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, host, port, log_level: seen.update(port=port))
+    _run(dbfile, "serve", "--no-browser", "--no-engine")
+    assert seen["port"] == 8631
+    _run(dbfile, "config", "set", "port", "8642")
+    _run(dbfile, "serve", "--no-browser", "--no-engine")
+    assert seen["port"] == 8642
+    _run(dbfile, "serve", "--no-browser", "--no-engine", "--port", "8643")
+    assert seen["port"] == 8643

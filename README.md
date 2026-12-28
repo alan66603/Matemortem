@@ -64,8 +64,11 @@ If `STOCKFISH_PATH` is not set, Matemortem looks for `stockfish` on your
 ## GUI
 
 ```sh
-uv run matemortem serve          # opens http://127.0.0.1:8765/ in your browser
+uv run matemortem serve          # opens http://127.0.0.1:8631/ in your browser
 ```
+
+If port 8631 is taken, use `serve --port 9000`, or make it permanent with
+`matemortem config set port 9000`.
 
 The GUI comes in Traditional Chinese and English; switch the language in
 Settings. It runs only on your machine: the server listens on 127.0.0.1,

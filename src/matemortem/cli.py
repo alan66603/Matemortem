@@ -41,11 +41,14 @@ LABELS = {
     Category.OTHER_MISTAKE: "other mistake",
 }
 
+DEFAULT_PORT = 8631
+
 SETTINGS = {
     "username": "your Chess.com username (also used to tell your side in pasted PGN)",
     "contact": "contact info added to the User-Agent sent to Chess.com (optional)",
     "stockfish": "path to the Stockfish executable (overrides $STOCKFISH_PATH)",
     "language": "GUI language: zh-TW or en",
+    "port": f"local port for `serve` (default {DEFAULT_PORT})",
 }
 
 
@@ -109,7 +112,9 @@ def _build_parser() -> argparse.ArgumentParser:
     ga.add_argument("--status", choices=["pending", "running", "done", "failed"])
 
     sv = sub.add_parser("serve", help="open the GUI in your browser")
-    sv.add_argument("--port", type=int, default=8765, help="local port (default 8765)")
+    sv.add_argument(
+        "--port", type=int, help=f"local port (default: the port setting, else {DEFAULT_PORT})"
+    )
     sv.add_argument("--no-browser", action="store_true", help="do not open a browser")
     sv.add_argument("--depth", type=int, default=18, help="engine depth for the analysis queue")
     sv.add_argument("--no-engine", action="store_true", help="queue runs mate-in-1 checks only")
@@ -370,6 +375,16 @@ def cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
     from matemortem.web.app import create_app
+
+    port = args.port
+    if port is None:
+        conn = _connect(args)
+        saved = db.get_setting(conn, "port")
+        conn.close()
+        if saved is not None and not saved.isdigit():
+            raise SystemExit(f"error: port setting {saved!r} is not a number")
+        port = int(saved) if saved else DEFAULT_PORT
+    args.port = port
 
     with socket.socket() as probe:
         # Match uvicorn: without this, sockets left in TIME_WAIT by the last
