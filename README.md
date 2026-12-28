@@ -8,9 +8,10 @@ Other tools also fetch games and run Stockfish. Matemortem focuses on
 classifying mistakes, with tests that pin each category to real games. It
 puts missed and allowed mates in one first.
 
-**Status:** phases 1 and 2 are done. Matemortem can analyze games,
-fetch them from Chess.com, store them in SQLite and analyze them in the
-background. A GUI and an MCP server for Claude are planned.
+**Status:** phases 1 to 3 are done. Matemortem fetches games from
+Chess.com or pasted PGN and analyzes them in the background. A local GUI
+has three modes: review, drills built from your own mistakes, and a free
+board. An MCP server for Claude is next.
 
 ## Mistake categories
 
@@ -60,7 +61,35 @@ export STOCKFISH_PATH=/usr/local/bin/stockfish
 If `STOCKFISH_PATH` is not set, Matemortem looks for `stockfish` on your
 `PATH`.
 
-## Usage
+## GUI
+
+```sh
+uv run matemortem serve          # opens http://127.0.0.1:8765/ in your browser
+```
+
+The GUI comes in Traditional Chinese and English; switch the language in
+Settings. It runs only on your machine: the server listens on 127.0.0.1,
+refuses requests from other sites, and analyzes queued games in the
+background while it runs.
+
+- **Review**: move list, evaluation bar and graph, mistake markers, and
+  for each mistake the move played and the best move as arrows. Use ← and
+  → to step through moves, ↑ and ↓ to jump between mistakes, B to show the
+  best move, and F to flip the board.
+- **Drills**: every mistake of yours becomes a puzzle. Drag a piece to
+  answer. A wrong answer plays the opponent's refutation, then you can
+  retry or see the solution. Mate-in-one drills are checked without the
+  engine and come first. The other drills accept a move that keeps your
+  win chance within 10 points of the best move; if the best move mates,
+  your move must mate too, at most two moves slower. Drills are scheduled
+  in boxes: a first-try correct answer brings a drill back after 1, 3, 7,
+  14, then 30 days, and a miss brings it back in 10 minutes.
+- **Free board**: play both sides and ask for an analysis, play Stockfish
+  at levels 1 to 8, or set up a position piece by piece or from FEN. The
+  lowest levels blunder on purpose, because Stockfish cannot limit its
+  rating below about 1320.
+
+## Command line
 
 ### Keep your games in a database
 
@@ -133,7 +162,16 @@ mistake is flagged and its rough category, not exact scores, because
 scores change between Stockfish versions. CI runs every test, engine
 tests included, on Ubuntu and Windows.
 
+The GUI has an end-to-end smoke test in `tests/e2e` that runs in Chromium
+through Playwright. Install the browser with
+`uv run playwright install chromium`; without it, the test is skipped.
+
 ## License
 
 GPL-3.0-or-later. Matemortem builds on python-chess and Stockfish, which
-are both GPL licensed.
+are both GPL licensed. The GUI includes these third-party files:
+
+- `chess.js` 1.4.0 by Jeff Hlywa, BSD-2-Clause
+  (`src/matemortem/web/static/vendor/chess.js.LICENSE`)
+- the cburnett piece set by Colin M.L. Burnett, GPLv2+
+  (`src/matemortem/web/static/pieces/cburnett/NOTICE.md`)

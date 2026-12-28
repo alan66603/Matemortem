@@ -31,6 +31,7 @@ build-backend = "hatchling.build"
 testpaths = ["tests"]
 markers = [
     "engine: needs a Stockfish binary (set STOCKFISH_PATH); skipped otherwise",
+    "e2e: drives the GUI in Chromium via Playwright; skipped if unavailable",
 ]
 
 [tool.ruff]

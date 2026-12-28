@@ -1,0 +1,126 @@
+"""End-to-end: the GUI in a real browser, without an engine.
+
+Skipped unless Playwright and its Chromium are installed
+(`uv run playwright install chromium`).
+"""
+
+import socket
+import threading
+import time
+
+import pytest
+
+from tests.conftest import FIXTURES
+
+pytestmark = pytest.mark.e2e
+
+sync_api = pytest.importorskip("playwright.sync_api")
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory):
+    import uvicorn
+
+    from matemortem.web.app import create_app
+
+    app = create_app(tmp_path_factory.mktemp("e2e") / "e2e.db", use_engine=False)
+    port = _free_port()
+    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=srv.run, daemon=True)
+    thread.start()
+    deadline = time.time() + 15
+    while not srv.started:
+        if time.time() > deadline:
+            raise RuntimeError("server did not start")
+        time.sleep(0.05)
+    yield f"http://127.0.0.1:{port}/"
+    srv.should_exit = True
+    thread.join(timeout=10)
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with sync_api.sync_playwright() as p:
+        try:
+            b = p.chromium.launch()
+        except Exception as exc:  # noqa: BLE001 - browser missing or cannot start
+            pytest.skip(f"Chromium not available: {exc}")
+        yield b
+        b.close()
+
+
+@pytest.fixture
+def page(browser):
+    pg = browser.new_page(viewport={"width": 1280, "height": 900})
+    errors = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    yield pg
+    pg.close()
+    assert errors == [], errors
+
+
+def _square(page, holder, square, flipped=False):
+    box = page.locator(f"{holder} .mm-board").bounding_box()
+    size = box["width"] / 8
+    f, r = "abcdefgh".index(square[0]), int(square[1])
+    col, row = (7 - f, r - 1) if flipped else (f, 8 - r)
+    return box["x"] + (col + 0.5) * size, box["y"] + (row + 0.5) * size
+
+
+def _drag(page, holder, a, b, flipped=False):
+    page.mouse.move(*_square(page, holder, a, flipped))
+    page.mouse.down()
+    page.mouse.move(*_square(page, holder, b, flipped), steps=6)
+    page.mouse.up()
+
+
+def test_import_review_and_drill(server, page):
+    page.goto(server + "#/settings")
+    page.locator("#set-language").select_option("en")
+    page.get_by_role("button", name="儲存").click()
+    page.wait_for_selector("text=Settings")
+
+    # Import game 3 by pasting it.
+    page.goto(server + "#/games")
+    page.get_by_text("Paste PGN").click()
+    page.locator(".mm-pgn").fill((FIXTURES / "game3.pgn").read_text())
+    page.locator(".mm-import select").select_option("white")
+    page.get_by_role("button", name="Import").click()
+    page.wait_for_selector("text=1 new")
+    page.wait_for_selector(".mm-state.done", timeout=30000)
+
+    # Review: the four missed mates are listed; jumping to one shows the arrows.
+    page.locator(".mm-table tbody tr").first.click()
+    chips = page.locator(".mm-mistake-chips button")
+    chips.first.wait_for()
+    assert chips.count() == 4
+    page.get_by_role("button", name="52. Bd4+ Missed mate in 1").click()
+    assert "Qc7#" in page.locator(".mm-info").inner_text()
+    assert page.locator(".mm-review-board .mm-arrow").count() == 2
+
+    # Drill: repeat the game move (wrong), then play the mate (right).
+    page.goto(server + "#/drills")
+    page.wait_for_selector(".mm-prompt")
+    assert "move 52" in page.locator(".mm-drill-side").inner_text()
+    _drag(page, ".mm-drill-board", "e5", "d4")
+    page.wait_for_selector(".mm-bad")
+    page.get_by_role("button", name="Try again").click()
+    _drag(page, ".mm-drill-board", "c4", "c7")
+    page.wait_for_selector(".mm-good")
+    assert "Qc7#" in page.locator(".mm-drill-side").inner_text()
+
+
+def test_free_board_moves_and_setup(server, page):
+    page.goto(server + "#/free")
+    page.wait_for_selector(".mm-free-side .mm-prompt")
+    _drag(page, ".mm-free-board", "e2", "e4")
+    _drag(page, ".mm-free-board", "e7", "e5")
+    assert page.locator(".mm-moves-text").inner_text() == "1. e4 e5"
+    page.get_by_role("button", name="Take back").click()
+    assert page.locator(".mm-moves-text").inner_text() == "1. e4"
