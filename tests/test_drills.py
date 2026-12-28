@@ -207,3 +207,10 @@ def test_migration_backfills_drills_for_analyzed_games(tmp_path):
 
     c = db.connect(path)
     assert c.execute("SELECT count(*) FROM drills").fetchone()[0] == 4
+
+
+def test_sync_all_drills_fills_gaps(conn):
+    with conn:
+        conn.execute("DELETE FROM drills")
+    db.sync_all_drills(conn)
+    assert conn.execute("SELECT count(*) FROM drills").fetchone()[0] == 5

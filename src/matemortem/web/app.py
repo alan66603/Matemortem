@@ -130,6 +130,7 @@ def create_app(
 
     conn = db.connect(db_path)
     stockfish = db.get_setting(conn, "stockfish")
+    db.sync_all_drills(conn)
     conn.close()
     worker = BackgroundWorker(
         db_path,

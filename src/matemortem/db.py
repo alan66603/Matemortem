@@ -340,6 +340,13 @@ def finish_analysis(
         sync_drills(conn, game_id)
 
 
+def sync_all_drills(conn: sqlite3.Connection) -> None:
+    """Re-sync drills for every analyzed game, e.g. ones finished by an older version."""
+    with conn:
+        for row in conn.execute("SELECT id FROM games WHERE status = 'done'").fetchall():
+            sync_drills(conn, row["id"])
+
+
 def sync_drills(conn: sqlite3.Connection, game_id: int) -> None:
     """Make the game's drills match its current mistakes.
 
