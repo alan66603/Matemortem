@@ -1,9 +1,12 @@
 """Local web API. The worker runs without an engine here."""
 
+import chess
 import pytest
 from fastapi.testclient import TestClient
 
 from matemortem import db
+from matemortem.importer import parse_pgn_text
+from matemortem.mate import mating_moves
 from matemortem.web.app import TOKEN_HEADER, create_app
 from tests.conftest import FIXTURES
 
@@ -137,3 +140,112 @@ def test_database_is_shared_with_cli(tmp_path):
     with TestClient(app, headers={TOKEN_HEADER: TOKEN}) as c:
         c.put("/api/settings", json={"username": "me"})
     assert db.get_setting(db.connect(path), "username") == "me"
+
+
+# --- drills -------------------------------------------------------------------
+
+
+def _import_and_analyze(app, client, name, color):
+    pgn = (FIXTURES / f"{name}.pgn").read_text()
+    gid = client.post("/api/import", json={"pgn": pgn, "color": color}).json()["added"][0]
+    _wait_idle(app)
+    return gid
+
+
+def test_drill_flow_without_engine(app, client):
+    _import_and_analyze(app, client, "game3", "white")
+    assert client.get("/api/status").json()["drills"]["due"] == 4
+    summary = client.get("/api/drills/summary").json()
+    assert summary["by_category"]["missed_mate_in_1"] == {"total": 4, "due": 4}
+
+    drill = client.get("/api/drills/next").json()
+    assert drill["category"] == "missed_mate_in_1"
+    assert drill["context"]["color"] == "white"
+
+    wrong = client.post(f"/api/drills/{drill['id']}/answer", json={"uci": drill["played_uci"]})
+    body = wrong.json()
+    assert body["correct"] is False and body["solutions"]
+    assert body["drill"]["box"] == 0 and body["drill"]["last_result"] == "wrong"
+
+    # Retry with the right answer: logged, but the schedule stays put.
+    board = chess.Board(drill["fen"])
+    mate = board.parse_san(body["solutions"][0]).uci()
+    retry = client.post(
+        f"/api/drills/{drill['id']}/answer", json={"uci": mate, "first_try": False}
+    ).json()
+    assert retry["correct"] is True and retry["drill"]["box"] == 0
+
+    nxt = client.get("/api/drills/next", params={"exclude": str(drill["id"])}).json()
+    assert nxt["id"] != drill["id"]
+    first = client.post(f"/api/drills/{nxt['id']}/answer", json={"uci": _mate_uci(nxt)}).json()
+    assert first["correct"] and first["drill"]["box"] == 1
+
+
+def _mate_uci(drill):
+    return mating_moves(chess.Board(drill["fen"]))[0].uci()
+
+
+def test_drill_reveal_counts_as_wrong(app, client):
+    _import_and_analyze(app, client, "game3", "white")
+    drill = client.get("/api/drills/next").json()
+    body = client.post(f"/api/drills/{drill['id']}/reveal", json={}).json()
+    assert body["solutions"] and body["drill"]["last_result"] == "wrong"
+
+
+def test_drill_filters_by_category(app, client):
+    _import_and_analyze(app, client, "game2", "black")
+    _import_and_analyze(app, client, "game3", "white")
+    got = client.get("/api/drills/next", params={"category": "allowed_mate_in_1"}).json()
+    assert got["category"] == "allowed_mate_in_1"
+    none = client.get("/api/drills/next", params={"category": "hung_material"})
+    assert none.status_code == 200 and none.json() is None
+
+
+def test_drill_errors(app, client):
+    _import_and_analyze(app, client, "game3", "white")
+    drill = client.get("/api/drills/next").json()
+    assert client.post(f"/api/drills/{drill['id']}/answer", json={"uci": "zz"}).status_code == 400
+    assert client.post(f"/api/drills/{drill['id']}/answer", json={"uci": "a1a8"}).status_code == 400
+    assert client.post("/api/drills/999/answer", json={"uci": "e2e4"}).status_code == 404
+
+
+def _engine_drill(path, fen, category):
+    conn = db.connect(path)
+    (parsed,) = parse_pgn_text((FIXTURES / "game3.pgn").read_text(), color=chess.WHITE)
+    gid = db.insert_game(conn, parsed.game)
+    with conn:
+        conn.execute(
+            "INSERT INTO drills (game_id, ply, fen, category, played_uci, due_at, created_at) "
+            "VALUES (?, 28, ?, ?, 'f2f3', ?, ?)",
+            (gid, fen, category, LONG_AGO, LONG_AGO),
+        )
+        conn.execute("UPDATE games SET status = 'done' WHERE id = ?", (gid,))
+    conn.close()
+
+
+G3_15 = "r1b1k2r/2p2ppp/p1N1q3/3p4/3Pn3/P7/2P2PPP/R1BQR1K1 w kq - 3 15"
+LONG_AGO = "2000-01-01T00:00:00+00:00"
+
+
+def test_engine_drill_without_engine_is_503(tmp_path):
+    path = tmp_path / "x.db"
+    _engine_drill(path, G3_15, "hung_material")
+    app = create_app(path, token=TOKEN, use_engine=False, extra_hosts={"testserver"})
+    with TestClient(app, headers={TOKEN_HEADER: TOKEN}) as c:
+        drill = c.get("/api/drills/next").json()
+        assert c.post(f"/api/drills/{drill['id']}/answer", json={"uci": "c6b4"}).status_code == 503
+
+
+@pytest.mark.engine
+def test_engine_drill_is_judged(tmp_path, engine):
+    path = tmp_path / "x.db"
+    _engine_drill(path, G3_15, "hung_material")
+    app = create_app(path, token=TOKEN, extra_hosts={"testserver"}, start_worker=False)
+    with TestClient(app, headers={TOKEN_HEADER: TOKEN}) as c:
+        drill = c.get("/api/drills/next").json()
+        good = c.post(f"/api/drills/{drill['id']}/answer", json={"uci": "c6b4"}).json()
+        assert good["correct"] is True
+        bad = c.post(
+            f"/api/drills/{drill['id']}/answer", json={"uci": "f2f3", "first_try": False}
+        ).json()
+        assert bad["correct"] is False and bad["refutation"][0] == "Qxc6"

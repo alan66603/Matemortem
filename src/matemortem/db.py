@@ -82,6 +82,42 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (username, archive_url)
     );
     """,
+    # 2: drills (mistakes to replay) with Leitner-box scheduling
+    """
+    CREATE TABLE drills (
+        id          INTEGER PRIMARY KEY,
+        game_id     INTEGER NOT NULL REFERENCES games (id) ON DELETE CASCADE,
+        ply         INTEGER NOT NULL,
+        fen         TEXT NOT NULL,
+        category    TEXT NOT NULL,
+        played_uci  TEXT NOT NULL,
+        box         INTEGER NOT NULL DEFAULT 0,
+        due_at      TEXT NOT NULL,
+        created_at  TEXT NOT NULL,
+        last_result TEXT CHECK (last_result IN ('correct', 'wrong')),
+        attempts    INTEGER NOT NULL DEFAULT 0,
+        correct     INTEGER NOT NULL DEFAULT 0,
+        UNIQUE (game_id, ply)
+    );
+    CREATE INDEX drills_due ON drills (due_at);
+
+    CREATE TABLE drill_attempts (
+        id          INTEGER PRIMARY KEY,
+        drill_id    INTEGER NOT NULL REFERENCES drills (id) ON DELETE CASCADE,
+        answered_at TEXT NOT NULL,
+        move_uci    TEXT,
+        correct     INTEGER NOT NULL,
+        scheduled   INTEGER NOT NULL
+    );
+    CREATE INDEX drill_attempts_drill ON drill_attempts (drill_id);
+
+    -- Games analyzed before this version get their drills now.
+    INSERT INTO drills (game_id, ply, fen, category, played_uci, due_at, created_at)
+    SELECT m.game_id, m.ply, m.fen_before, m.category, m.uci,
+           strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now'), strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now')
+    FROM moves m JOIN games g ON g.id = m.game_id
+    WHERE g.status = 'done' AND m.category IS NOT NULL AND m.color = g.user_color;
+    """,
 ]
 
 
@@ -300,6 +336,39 @@ def finish_analysis(
             "UPDATE games SET status = 'done', error = NULL, engine = ?, depth = ?, "
             "analyzed_at = ? WHERE id = ?",
             (engine, depth, now_utc(), game_id),
+        )
+        sync_drills(conn, game_id)
+
+
+def sync_drills(conn: sqlite3.Connection, game_id: int) -> None:
+    """Make the game's drills match its current mistakes.
+
+    Drills for moves that are still mistakes keep their schedule (the
+    category may change after a deeper analysis); the rest are removed.
+    Call inside a transaction.
+    """
+    mistakes = conn.execute(
+        """
+        SELECT m.ply, m.fen_before, m.category, m.uci
+        FROM moves m JOIN games g ON g.id = m.game_id
+        WHERE m.game_id = ? AND m.category IS NOT NULL AND m.color = g.user_color
+        """,
+        (game_id,),
+    ).fetchall()
+    plies = [row["ply"] for row in mistakes]
+    conn.execute(
+        f"DELETE FROM drills WHERE game_id = ? AND ply NOT IN ({','.join('?' * len(plies))})",
+        (game_id, *plies),
+    )
+    now = now_utc()
+    for row in mistakes:
+        conn.execute(
+            """
+            INSERT INTO drills (game_id, ply, fen, category, played_uci, due_at, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (game_id, ply) DO UPDATE SET category = excluded.category
+            """,
+            (game_id, row["ply"], row["fen_before"], row["category"], row["uci"], now, now),
         )
 
 

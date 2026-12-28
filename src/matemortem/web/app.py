@@ -12,26 +12,28 @@ import os
 import secrets
 import sqlite3
 import threading
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, TypeVar
 from urllib.parse import urlsplit
 
 import chess
 import chess.engine
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from matemortem import __version__, db
+from matemortem import __version__, db, drills
 from matemortem.analysis import Thresholds
 from matemortem.chesscom import ChessComClient, ChessComError
-from matemortem.engine import Evaluation
+from matemortem.engine import EngineService, Evaluation, StockfishNotFoundError
 from matemortem.fetcher import FetchReport, fetch_games
 from matemortem.importer import parse_pgn_text
+from matemortem.mate import mating_moves as mate_moves
+from matemortem.models import Category
 from matemortem.worker import BackgroundWorker
 
 STATIC = Path(__file__).parent / "static"
@@ -39,6 +41,7 @@ TOKEN_HEADER = "X-Matemortem-Token"
 TOKEN_PLACEHOLDER = "__MATEMORTEM_TOKEN__"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 SETTING_KEYS = ("username", "contact", "stockfish", "language")
+T = TypeVar("T")
 
 
 @dataclass
@@ -65,6 +68,15 @@ class ImportIn(BaseModel):
 class FetchIn(BaseModel):
     months: int = 3
     everything: bool = False
+
+
+class AnswerIn(BaseModel):
+    uci: str
+    first_try: bool = True
+
+
+class RevealIn(BaseModel):
+    first_try: bool = True
 
 
 def get_conn(request: Request) -> Iterator[sqlite3.Connection]:
@@ -95,6 +107,8 @@ def create_app(
             worker.start()
         yield
         worker.stop(timeout=10)
+        if app.state.engines is not None:
+            app.state.engines.close()
 
     app = FastAPI(
         title="Matemortem", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan
@@ -115,6 +129,24 @@ def create_app(
         thresholds=thresholds or Thresholds(),
     )
     app.state.worker = worker
+
+    def stockfish_setting() -> str | None:
+        c = db.connect(app.state.db_path)
+        try:
+            return db.get_setting(c, "stockfish")
+        finally:
+            c.close()
+
+    engines = EngineService(stockfish_setting) if use_engine else None
+    app.state.engines = engines
+
+    def run_engine(fn: Callable[[chess.engine.SimpleEngine], T]) -> T:
+        if engines is None:
+            raise HTTPException(503, "engine disabled (--no-engine)")
+        try:
+            return engines.run(fn)
+        except StockfishNotFoundError as exc:
+            raise HTTPException(503, str(exc).splitlines()[0]) from None
 
     @app.middleware("http")
     async def guard(request: Request, call_next):  # type: ignore[no-untyped-def]
@@ -164,6 +196,7 @@ def create_app(
                     else None
                 ),
             },
+            "drills": {"due": drills.summary(conn)["due"]},
             "fetch": {
                 "running": job.running,
                 "username": job.username,
@@ -244,6 +277,79 @@ def create_app(
             worker.start()
         return {"added": added, "duplicates": duplicates, "errors": errors}
 
+    # --- drills -----------------------------------------------------------------
+
+    @app.get("/api/drills/summary")
+    def drill_summary(conn: Conn) -> dict[str, Any]:
+        return drills.summary(conn)
+
+    @app.get("/api/drills/next")
+    def drill_next(
+        conn: Conn, category: Annotated[list[str] | None, Query()] = None, exclude: str = ""
+    ) -> dict[str, Any] | None:
+        skip = [int(x) for x in exclude.split(",") if x.strip().isdigit()]
+        row = drills.next_due(conn, categories=category or None, exclude=skip)
+        return _drill_dict(conn, row) if row else None
+
+    @app.post("/api/drills/{drill_id}/answer")
+    def drill_answer(drill_id: int, body: AnswerIn, conn: Conn) -> dict[str, Any]:
+        row = drills.get_drill(conn, drill_id)
+        if row is None:
+            raise HTTPException(404, "no such drill")
+        try:
+            move = chess.Move.from_uci(body.uci)
+        except ValueError:
+            raise HTTPException(400, "bad move") from None
+        category = Category(row["category"])
+
+        def check(engine: chess.engine.SimpleEngine | None) -> drills.Verdict:
+            return drills.judge(row["fen"], category, move, engine)
+
+        try:
+            if category in drills.EXACT and engines is None:
+                verdict = check(None)
+            elif category in drills.EXACT:
+                try:
+                    verdict = run_engine(check)
+                except HTTPException:
+                    verdict = check(None)  # exact drills still work without Stockfish
+            else:
+                verdict = run_engine(check)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        updated = drills.record_attempt(
+            conn, row, body.uci, verdict.correct, scheduled=body.first_try
+        )
+        return {
+            "correct": verdict.correct,
+            "answer_san": verdict.answer_san,
+            "solutions": verdict.solutions,
+            "refutation": verdict.refutation,
+            "answer_eval": str(verdict.answer_eval) if verdict.answer_eval else None,
+            "best_eval": str(verdict.best_eval) if verdict.best_eval else None,
+            "drill": _drill_dict(conn, updated),
+        }
+
+    @app.post("/api/drills/{drill_id}/reveal")
+    def drill_reveal(drill_id: int, body: RevealIn, conn: Conn) -> dict[str, Any]:
+        row = drills.get_drill(conn, drill_id)
+        if row is None:
+            raise HTTPException(404, "no such drill")
+        move = conn.execute(
+            "SELECT best_pv, mating_moves FROM moves WHERE game_id = ? AND ply = ?",
+            (row["game_id"], row["ply"]),
+        ).fetchone()
+        if row["category"] == Category.MISSED_MATE_IN_1.value:
+            board = chess.Board(row["fen"])
+            solutions = [board.san(m) for m in mate_moves(board)]
+            line = solutions[:1]
+        else:
+            line = move["best_pv"].split() if move else []
+            solutions = line[:1]
+        # Looking at the answer counts as not knowing it.
+        updated = drills.record_attempt(conn, row, None, False, scheduled=body.first_try)
+        return {"solutions": solutions, "line": line[:8], "drill": _drill_dict(conn, updated)}
+
     @app.post("/api/fetch", status_code=202)
     def fetch(body: FetchIn, conn: Conn) -> dict[str, Any]:
         username = db.get_setting(conn, "username")
@@ -281,6 +387,21 @@ def _run_fetch(app: FastAPI, username: str, contact: str | None, months: int, ev
     finally:
         conn.close()
         job.running = False
+
+
+def _drill_dict(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "fen": row["fen"],
+        "category": row["category"],
+        "box": row["box"],
+        "due_at": row["due_at"],
+        "attempts": row["attempts"],
+        "correct": row["correct"],
+        "last_result": row["last_result"],
+        "played_uci": row["played_uci"],
+        "context": drills.drill_context(conn, row),
+    }
 
 
 def _report_dict(r: FetchReport | None) -> dict[str, Any] | None:

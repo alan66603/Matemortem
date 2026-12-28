@@ -9,13 +9,17 @@ from __future__ import annotations
 import math
 import os
 import shutil
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeVar
 
 import chess
 import chess.engine
 
 ENV_VAR = "STOCKFISH_PATH"
+T = TypeVar("T")
 
 # Lichess's logistic fit from centipawns to expected score.
 _WIN_K = 0.00368208
@@ -148,3 +152,52 @@ class Evaluation:
                 return "0-1 (mate)"
             return f"#{m}" if m > 0 else f"#-{-m}"
         return f"{self.cp() / 100:+.2f}"
+
+
+class EngineService:
+    """One Stockfish process shared by interactive requests, one call at a time.
+
+    `path_getter` is asked for the configured path each time the engine is
+    (re)started, so a new path from the settings page takes effect without a
+    server restart.
+    """
+
+    def __init__(self, path_getter: Callable[[], str | None] = lambda: None) -> None:
+        self._path_getter = path_getter
+        self._lock = threading.Lock()
+        self._engine: chess.engine.SimpleEngine | None = None
+        self._path: str | None = None
+        self.name: str | None = None
+
+    def run(self, fn: Callable[[chess.engine.SimpleEngine], T]) -> T:
+        """Call fn(engine) under the lock. Raises StockfishNotFoundError."""
+        with self._lock:
+            engine = self._ensure()
+            try:
+                return fn(engine)
+            except chess.engine.EngineTerminatedError:
+                # Crashed or killed: start a fresh process and try once more.
+                self._engine = None
+                return fn(self._ensure())
+
+    def _ensure(self) -> chess.engine.SimpleEngine:
+        path = self._path_getter()
+        if self._engine is not None and path == self._path:
+            return self._engine
+        self._close()
+        self._engine = open_engine(path)
+        self._path = path
+        self.name = self._engine.id.get("name")
+        return self._engine
+
+    def _close(self) -> None:
+        if self._engine is not None:
+            try:
+                self._engine.quit()
+            except chess.engine.EngineError:
+                pass
+            self._engine = None
+
+    def close(self) -> None:
+        with self._lock:
+            self._close()
