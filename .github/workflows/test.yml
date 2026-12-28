@@ -51,7 +51,8 @@ jobs:
           mkdir -p .stockfish
           if [ "$RUNNER_OS" = "Windows" ]; then
             curl -fsSL -o sf.zip "$base/stockfish-windows-x86-64-universal.zip"
-            unzip -q sf.zip -d .stockfish
+            # Git Bash on the Windows runners has no unzip.
+            uv run --no-project python -m zipfile -e sf.zip .stockfish
           else
             curl -fsSL -o sf.tgz "$base/stockfish-linux-x86-64-universal.tar.gz"
             tar xzf sf.tgz -C .stockfish
