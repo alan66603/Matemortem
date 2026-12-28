@@ -1,6 +1,238 @@
-import { h } from "../dom.js";
-import { t } from "../i18n.js";
+// Drill mode: replay your own mistakes. The server judges every answer.
+
+import { api } from "../api.js";
+import { Board } from "../board.js";
+import { clear, h } from "../dom.js";
+import { CATEGORIES, t } from "../i18n.js";
+import { Chess, checkSquare, legalDests, sanLine, tryMove } from "../rules.js";
+
+const REPLY_DELAY = 650;
+
+function untilText(iso) {
+  const ms = new Date(iso) - Date.now();
+  if (ms < 60 * 60 * 1000) return t("drills.in_minutes", { n: Math.max(1, Math.round(ms / 60000)) });
+  return t("drills.in_days", { n: Math.max(1, Math.round(ms / 86400000)) });
+}
 
 export function drillsView() {
-  return { el: h("section", { class: "mm-panel" }, t("soon")) };
+  let filter = null; // category or null for all
+  let drill = null;
+  let attempt = 0;
+  let busy = false;
+  let skipped = [];
+  let timers = [];
+  let chess = null;
+
+  const header = h("div", { class: "mm-row mm-toolbar" });
+  const filters = h("div", { class: "mm-row mm-filters" });
+  const boardHolder = h("div", { class: "mm-drill-board" });
+  const side = h("div", { class: "mm-drill-side mm-panel" });
+  const empty = h("div", { class: "mm-panel" });
+  const area = h("div", { class: "mm-drill-grid" }, boardHolder, side);
+
+  const board = new Board(boardHolder, { onMove: (mv) => answer(mv) });
+
+  function clearTimers() {
+    for (const id of timers) clearTimeout(id);
+    timers = [];
+  }
+
+  async function loadSummary() {
+    const s = await api.get("/api/drills/summary");
+    clear(header).append(
+      h("h1", {}, t("drills.title")),
+      h("span", { class: "mm-spacer" }),
+      h("span", { class: "mm-muted" }, `${t("drills.due", { n: s.due })} · ${t("drills.total", { n: s.total })}`),
+    );
+    const chip = (cat, label, count) =>
+      h(
+        "button",
+        {
+          class: `mm-filter ${cat ? `cat-${cat}` : ""} ${filter === cat ? "active" : ""}`,
+          onclick: () => {
+            filter = cat;
+            skipped = [];
+            loadSummary();
+            next();
+          },
+        },
+        label,
+        count !== null ? h("span", { class: "n" }, count) : null,
+      );
+    clear(filters).append(
+      chip(null, t("drills.all"), s.due),
+      ...CATEGORIES.filter((c) => s.by_category[c].total > 0).map((c) =>
+        chip(c, t(`cat.${c}`), s.by_category[c].due),
+      ),
+    );
+    return s;
+  }
+
+  async function next() {
+    clearTimers();
+    const params = new URLSearchParams();
+    if (filter) params.append("category", filter);
+    if (skipped.length) params.set("exclude", skipped.join(","));
+    drill = await api.get(`/api/drills/next?${params}`);
+    attempt = 0;
+    if (!drill) {
+      const s = await loadSummary();
+      area.hidden = true;
+      empty.hidden = false;
+      clear(empty).append(
+        h("p", {}, s.total === 0 ? t("drills.empty") : filter ? t("drills.none_in_filter") : t("drills.done")),
+      );
+      return;
+    }
+    area.hidden = false;
+    empty.hidden = true;
+    setUp();
+  }
+
+  function setUp() {
+    clearTimers();
+    busy = false;
+    chess = new Chess(drill.fen);
+    const color = chess.turn() === "w" ? "white" : "black";
+    board.setOrientation(color);
+    board.setPosition(drill.fen, { check: checkSquare(chess), animate: false });
+    board.setArrows([]);
+    board.setMarkers([]);
+    board.setMovable(chess.turn(), legalDests(chess));
+    renderPrompt();
+  }
+
+  function renderPrompt(extra = []) {
+    const ctx = drill.context;
+    // The side to move in the drill position, not on the board right now.
+    const color = drill.fen.split(" ")[1] === "w" ? t("common.white") : t("common.black");
+    clear(side).append(
+      h("span", { class: `mm-chip cat-${drill.category}` }, t(`cat.${drill.category}`)),
+      h("p", { class: "mm-prompt" }, t("drills.your_move", { color }), " ", t(`drills.prompt.${drill.category}`)),
+      h(
+        "p",
+        { class: "mm-muted" },
+        t("drills.from", { white: ctx.white, black: ctx.black, move: ctx.move_number }),
+        " · ",
+        h("a", { href: `#/games/${ctx.game_id}` }, t("drills.open_game")),
+        drill.box > 0 ? ` · ${t("drills.box", { n: drill.box })}` : "",
+      ),
+      ...extra.filter(Boolean),
+    );
+  }
+
+  function buttons(...items) {
+    return h("div", { class: "mm-row" }, ...items);
+  }
+
+  const btn = (label, onclick, primary = false) =>
+    h("button", { class: `mm-btn ${primary ? "primary" : ""}`, onclick }, label);
+
+  async function answer(mv) {
+    if (busy) return;
+    const played = tryMove(chess, mv);
+    if (!played) return;
+    busy = true;
+    board.setPosition(chess.fen(), { lastMove: { from: played.from, to: played.to }, check: checkSquare(chess) });
+    board.setMovable(null);
+    renderPrompt([h("p", { class: "mm-muted" }, t("drills.checking"))]);
+    let res;
+    try {
+      res = await api.post(`/api/drills/${drill.id}/answer`, {
+        uci: played.from + played.to + (played.promotion || ""),
+        first_try: attempt === 0,
+      });
+    } catch (e) {
+      busy = false;
+      const msg = e.status === 503 ? t("drills.need_engine") : t("common.error", { msg: e.message });
+      renderPrompt([h("p", { class: "mm-error" }, msg), buttons(btn(t("drills.skip"), skip))]);
+      return;
+    }
+    const firstTry = attempt === 0;
+    attempt += 1;
+    drill = { ...res.drill, context: drill.context };
+    if (res.correct) {
+      showCorrect(res, firstTry);
+    } else {
+      showWrong(res);
+    }
+  }
+
+  function showCorrect(res, firstTry) {
+    const others = res.solutions.filter((s) => s !== res.answer_san);
+    renderPrompt([
+      h("p", { class: "mm-good" }, t("drills.correct"), " ", res.answer_san),
+      others.length ? h("p", { class: "mm-muted" }, t("drills.answer", { moves: others.join(", ") })) : null,
+      drill.context.played_san ? h("p", { class: "mm-muted" }, t("drills.played", { san: drill.context.played_san })) : null,
+      firstTry ? h("p", { class: "mm-muted" }, t("drills.next_due", { when: untilText(drill.due_at) })) : h("p", { class: "mm-muted" }, t("drills.retry_note")),
+      buttons(btn(t("drills.next"), () => afterDrill(), true)),
+    ]);
+    loadSummary();
+  }
+
+  function showWrong(res) {
+    // Play the opponent's refutation on the board, one move at a time.
+    const line = sanLine(chess.fen(), res.refutation.slice(0, 4));
+    const replay = new Chess(chess.fen());
+    line.forEach((mv, i) => {
+      timers.push(
+        setTimeout(() => {
+          replay.move(mv.san);
+          board.setPosition(replay.fen(), { lastMove: { from: mv.from, to: mv.to }, check: checkSquare(replay) });
+        }, REPLY_DELAY * (i + 1)),
+      );
+    });
+    renderPrompt([
+      h("p", { class: "mm-bad" }, t("drills.wrong")),
+      h("p", { class: "mm-line" }, res.refutation.length ? res.refutation.join(" ") : "—"),
+      buttons(
+        btn(t("drills.retry"), () => setUp(), true),
+        btn(t("drills.reveal"), () => reveal()),
+        btn(t("drills.next"), () => afterDrill()),
+      ),
+    ]);
+    loadSummary();
+  }
+
+  async function reveal() {
+    clearTimers();
+    const res = await api.post(`/api/drills/${drill.id}/reveal`, { first_try: attempt === 0 });
+    attempt += 1;
+    drill = { ...res.drill, context: drill.context };
+    setUp();
+    board.setMovable(null);
+    const arrows = [];
+    for (const san of res.solutions) {
+      const [mv] = sanLine(drill.fen, [san]);
+      if (mv) arrows.push({ from: mv.from, to: mv.to, kind: "best" });
+    }
+    board.setArrows(arrows);
+    renderPrompt([
+      h("p", {}, t("drills.answer", { moves: res.solutions.join(", ") || "—" })),
+      res.line.length > 1 ? h("p", { class: "mm-line" }, t("drills.line", { line: res.line.join(" ") })) : null,
+      buttons(btn(t("drills.retry"), () => setUp(), true), btn(t("drills.next"), () => afterDrill())),
+    ]);
+    loadSummary();
+  }
+
+  function skip() {
+    skipped.push(drill.id);
+    next();
+  }
+
+  function afterDrill() {
+    // A drill answered wrongly comes back in a few minutes; keep moving now.
+    if (drill.last_result === "wrong") skipped.push(drill.id);
+    next();
+  }
+
+  const el = h("section", { class: "mm-drills mm-stack" }, header, filters, area, empty);
+  loadSummary().then(next);
+  return {
+    el,
+    destroy() {
+      clearTimers();
+      board.destroy();
+    },
+  };
 }

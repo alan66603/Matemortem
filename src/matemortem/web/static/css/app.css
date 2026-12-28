@@ -306,3 +306,23 @@ h1 { font-size: 1.3rem; margin: 0; }
 .mm-moverow .mv.mistake.active { background: var(--cat); color: #fff; }
 .mm-moverow sup { margin-left: 2px; font-size: 0.75em; }
 .mm-info .mm-btn { align-self: flex-start; }
+
+/* --- drills ------------------------------------------------------------------------ */
+
+.mm-drill-grid { display: grid; grid-template-columns: minmax(300px, 600px) minmax(260px, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 860px) { .mm-drill-grid { grid-template-columns: 1fr; } }
+.mm-drill-board .mm-board-wrap { max-width: none; }
+.mm-drill-side { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.mm-drill-side p { margin: 0; }
+.mm-prompt { font-size: 1.1em; font-weight: 600; }
+.mm-good { color: var(--good); font-weight: 700; font-size: 1.1em; }
+.mm-bad { color: var(--bad); font-weight: 700; font-size: 1.1em; }
+.mm-filters { gap: 6px; }
+.mm-filter {
+  padding: 4px 10px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--panel);
+}
+.mm-filter[class*="cat-"] { border-color: var(--cat); }
+.mm-filter.active { background: var(--cat, var(--accent)); border-color: var(--cat, var(--accent)); color: #fff; }
+.mm-filter .n { margin-left: 6px; font-weight: 700; }
+.mm-drills [hidden] { display: none; }

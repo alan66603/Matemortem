@@ -69,8 +69,7 @@ async function pollStatus() {
   try {
     const status = await api.get("/api/status");
     appState.status = status;
-    const el = document.getElementById("mm-status");
-    if (el) el.textContent = statusText();
+    renderHeader();
     publishStatus(status);
   } catch {
     // The server may be restarting; try again on the next tick.
