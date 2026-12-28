@@ -13,6 +13,7 @@ import io
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 import chess
 import chess.pgn
@@ -141,3 +142,77 @@ def parse_pgn_text(
             yield ParsedGame(index, to_new_game(game, source="pgn", username=username, color=color))
         except GameImportError as exc:
             yield ParsedGame(index, None, str(exc))
+
+
+MAX_FREE_PLIES = 1000
+
+
+def free_board_game(
+    start_fen: str,
+    moves: list[str],
+    *,
+    user_color: chess.Color | None,
+    level: int | None,
+    uid: str,
+    when: datetime | None = None,
+) -> NewGame:
+    """A game played on Matemortem's free board, ready to store and analyze.
+
+    `user_color=None` means you played both sides; `level` is the engine's
+    strength when you played against it. `uid` names the board's game, so
+    sending the same moves twice is a duplicate while playing on and sending
+    again stores the longer game too. Unfinished games are allowed.
+    """
+    if not uid or len(uid) > 100:
+        raise GameImportError("missing or overlong game uid")
+    if len(moves) > MAX_FREE_PLIES:
+        raise GameImportError(f"more than {MAX_FREE_PLIES} moves")
+    try:
+        board = chess.Board(start_fen)
+    except ValueError as e:
+        raise GameImportError(f"bad start position: {e}") from None
+    if not board.is_valid():
+        raise GameImportError("start position is not legal")
+    start = board.copy()
+    for i, san in enumerate(moves):
+        try:
+            board.push_san(san)
+        except ValueError:
+            raise GameImportError(f"move {i + 1} ({san}) is not legal") from None
+    if not moves:
+        raise GameImportError("no moves")
+
+    when = when or datetime.now(timezone.utc)
+    if level is None:
+        source, white, black = "local", "Me", "Me"
+    else:
+        source = "engine"
+        engine = f"Stockfish level {level}"
+        white, black = ("Me", engine) if user_color == chess.WHITE else (engine, "Me")
+    outcome = board.outcome(claim_draw=True)
+    result = outcome.result() if outcome else "*"
+
+    game = chess.pgn.Game.from_board(board)
+    game.headers.update(
+        {
+            "Event": "Matemortem free board" if level is None else "Matemortem vs engine",
+            "Site": "Matemortem",
+            "Date": when.strftime("%Y.%m.%d"),
+            "UTCDate": when.strftime("%Y.%m.%d"),
+            "UTCTime": when.strftime("%H:%M:%S"),
+            "White": white,
+            "Black": black,
+            "Result": result,
+        }
+    )
+    key_parts = ["free", uid, start.fen(), " ".join(m.uci() for m in board.move_stack)]
+    return NewGame(
+        content_key=hashlib.sha256("\n".join(key_parts).encode()).hexdigest(),
+        source=source,
+        pgn=str(game),
+        white=white,
+        black=black,
+        user_color=user_color,
+        played_at=when.isoformat(timespec="seconds"),
+        result=result,
+    )

@@ -31,7 +31,7 @@ from matemortem.analysis import Thresholds
 from matemortem.chesscom import ChessComClient, ChessComError
 from matemortem.engine import EngineService, Evaluation, StockfishNotFoundError
 from matemortem.fetcher import FetchReport, fetch_games
-from matemortem.importer import parse_pgn_text
+from matemortem.importer import GameImportError, free_board_game, parse_pgn_text
 from matemortem.mate import mating_moves as mate_moves
 from matemortem.models import Category
 from matemortem.worker import BackgroundWorker
@@ -63,6 +63,19 @@ class SettingsIn(BaseModel):
 class ImportIn(BaseModel):
     pgn: str
     color: str | None = None  # "white" / "black"; default: match the username
+
+
+class FavoriteIn(BaseModel):
+    favorite: bool
+
+
+class FreeGameIn(BaseModel):
+    uid: str
+    start_fen: str
+    moves: list[str]
+    # Against the engine: your colour and its level. Neither: you played both sides.
+    user_color: str | None = None
+    level: int | None = None
 
 
 class FetchIn(BaseModel):
@@ -245,8 +258,51 @@ def create_app(
     # --- games ----------------------------------------------------------------
 
     @app.get("/api/games")
-    def games(conn: Conn) -> list[dict[str, Any]]:
-        return [_game_dict(r) for r in db.list_games(conn)]
+    def games(
+        conn: Conn,
+        group: str = "online",
+        result: str | None = None,
+        sort: str = "date",
+        q: str = "",
+    ) -> list[dict[str, Any]]:
+        if group not in db.GROUPS or sort not in db.SORTS:
+            raise HTTPException(400, "unknown group or sort")
+        if result is not None and result not in (*db.OUTCOMES, "decided"):
+            raise HTTPException(400, "unknown result")
+        rows = db.query_games(conn, group=group, result=result, sort=sort, query=q)
+        return [_game_dict(r) for r in rows]
+
+    @app.put("/api/games/{game_id}/favorite")
+    def favorite(game_id: int, body: FavoriteIn, conn: Conn) -> dict[str, bool]:
+        if not db.set_favorite(conn, game_id, body.favorite):
+            raise HTTPException(404, "no such game")
+        return {"favorite": body.favorite}
+
+    @app.post("/api/games/free")
+    def free_game(body: FreeGameIn, conn: Conn) -> dict[str, Any]:
+        if (body.level is None) != (body.user_color is None):
+            raise HTTPException(400, "give both user_color and level, or neither")
+        if body.user_color not in (None, "white", "black"):
+            raise HTTPException(400, "user_color must be white or black")
+        if body.level is not None and body.level not in play.LEVELS:
+            raise HTTPException(400, "unknown level")
+        try:
+            game = free_board_game(
+                body.start_fen,
+                body.moves,
+                user_color=None if body.user_color is None else db.parse_color(body.user_color),
+                level=body.level,
+                uid=body.uid,
+            )
+        except GameImportError as e:
+            raise HTTPException(400, str(e)) from None
+        game_id = db.insert_game(conn, game)
+        added = game_id is not None
+        if game_id is None:
+            game_id = db.find_game_id(conn, game.content_key)
+        else:
+            worker.start()
+        return {"id": game_id, "added": added}
 
     @app.get("/api/games/{game_id}")
     def game(game_id: int, conn: Conn) -> dict[str, Any]:
@@ -480,6 +536,10 @@ def _game_dict(r: sqlite3.Row) -> dict[str, Any]:
         "engine": r["engine"],
         "depth": r["depth"],
         "mistakes": r["mistakes"] if "mistakes" in keys else None,
+        "mistakes_white": r["mistakes_white"] if "mistakes_white" in keys else None,
+        "mistakes_black": r["mistakes_black"] if "mistakes_black" in keys else None,
+        "favorite": bool(r["favorite"]),
+        "outcome": db.outcome(r),
     }
 
 

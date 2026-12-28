@@ -358,7 +358,7 @@ def cmd_games(args: argparse.Namespace) -> int:
         return 0
     for r in rows:
         date = (r["played_at"] or "")[:10] or "?"
-        you = "W" if r["user_color"] == "white" else "B"
+        you = {"white": "W", "black": "B"}.get(r["user_color"], "*")
         mistakes = str(r["mistakes"]) if r["status"] == "done" else "-"
         print(
             f"#{r['id']:<5} {date:<10}  {r['status']:<7}  {you}  {mistakes:>3}  "
@@ -428,7 +428,7 @@ def cmd_show(args: argparse.Namespace) -> int:
     mistakes = 0
     for r in db.get_moves(conn, args.id):
         category = Category(r["category"]) if r["category"] else None
-        if r["color"] != game["user_color"]:
+        if game["user_color"] != "both" and r["color"] != game["user_color"]:
             category = None
         if category is None and not args.all:
             continue

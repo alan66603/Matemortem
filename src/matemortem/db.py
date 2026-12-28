@@ -118,7 +118,49 @@ MIGRATIONS: list[str] = [
     FROM moves m JOIN games g ON g.id = m.game_id
     WHERE g.status = 'done' AND m.category IS NOT NULL AND m.color = g.user_color;
     """,
+    # 3: games from the free board (source local / engine, user_color both)
+    # and favourites. SQLite cannot change a CHECK, so the table is rebuilt;
+    # migrate() turns foreign keys off around it so moves and drills survive.
+    """
+    CREATE TABLE games_new (
+        id            INTEGER PRIMARY KEY,
+        content_key   TEXT NOT NULL UNIQUE,
+        source        TEXT NOT NULL CHECK (source IN ('chesscom', 'pgn', 'local', 'engine')),
+        url           TEXT UNIQUE,
+        chesscom_uuid TEXT,
+        pgn           TEXT NOT NULL,
+        white         TEXT NOT NULL,
+        black         TEXT NOT NULL,
+        user_color    TEXT NOT NULL CHECK (user_color IN ('white', 'black', 'both')),
+        played_at     TEXT,
+        time_class    TEXT,
+        time_control  TEXT,
+        result        TEXT,
+        imported_at   TEXT NOT NULL,
+        status        TEXT NOT NULL DEFAULT 'pending'
+                      CHECK (status IN ('pending', 'running', 'done', 'failed')),
+        error         TEXT,
+        engine        TEXT,
+        depth         INTEGER,
+        analyzed_at   TEXT,
+        favorite      INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT INTO games_new (id, content_key, source, url, chesscom_uuid, pgn, white, black,
+                           user_color, played_at, time_class, time_control, result,
+                           imported_at, status, error, engine, depth, analyzed_at)
+    SELECT id, content_key, source, url, chesscom_uuid, pgn, white, black,
+           user_color, played_at, time_class, time_control, result,
+           imported_at, status, error, engine, depth, analyzed_at
+    FROM games;
+    DROP TABLE games;
+    ALTER TABLE games_new RENAME TO games;
+    CREATE INDEX games_status ON games (status);
+    CREATE INDEX games_played_at ON games (played_at);
+    """,
 ]
+
+# Games played on Matemortem's own board: analyzed, but they make no drills.
+LOCAL_SOURCES = ("local", "engine")
 
 
 def default_path() -> Path:
@@ -145,8 +187,23 @@ def connect(path: str | os.PathLike[str] | None = None) -> sqlite3.Connection:
     if str(p) != ":memory:":
         # WAL lets the GUI read while the worker writes.
         conn.execute("PRAGMA journal_mode = WAL")
+    if str(p) != ":memory:":
+        _backup_before_upgrade(conn, p)
     migrate(conn)
     return conn
+
+
+def _backup_before_upgrade(conn: sqlite3.Connection, path: Path) -> None:
+    """Copy an existing database before migrations change it."""
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if 0 < version < len(MIGRATIONS):
+        target = path.with_name(f"{path.name}.v{version}.bak")
+        if not target.exists():
+            dest = sqlite3.connect(target)
+            try:
+                conn.backup(dest)
+            finally:
+                dest.close()
 
 
 def migrate(conn: sqlite3.Connection) -> None:
@@ -156,9 +213,20 @@ def migrate(conn: sqlite3.Connection) -> None:
             f"database schema version {version} is newer than this Matemortem "
             f"(supports {len(MIGRATIONS)}); upgrade Matemortem"
         )
-    for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
-        # One transaction per migration, so a failure leaves the old version.
-        conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {number};\nCOMMIT;")
+    if version == len(MIGRATIONS):
+        return
+    # Off during migrations so rebuilding a table does not cascade-delete
+    # the rows that reference it (the pragma is ignored inside a transaction).
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
+            # One transaction per migration, so a failure leaves the old version.
+            conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {number};\nCOMMIT;")
+            broken = conn.execute("PRAGMA foreign_key_check").fetchall()
+            if broken:
+                raise RuntimeError(f"migration {number} broke {len(broken)} references")
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
 
 
 # --- settings ---------------------------------------------------------------
@@ -181,11 +249,16 @@ def set_setting(conn: sqlite3.Connection, key: str, value: str) -> None:
 # --- games ------------------------------------------------------------------
 
 
-def color_name(color: chess.Color) -> str:
+def color_name(color: chess.Color | None) -> str:
+    """'white', 'black', or 'both' for None (a game against yourself)."""
+    if color is None:
+        return "both"
     return "white" if color == chess.WHITE else "black"
 
 
-def parse_color(name: str) -> chess.Color:
+def parse_color(name: str) -> chess.Color | None:
+    if name == "both":
+        return None
     return chess.WHITE if name == "white" else chess.BLACK
 
 
@@ -196,7 +269,7 @@ class NewGame:
     pgn: str
     white: str
     black: str
-    user_color: chess.Color
+    user_color: chess.Color | None  # None: both sides are yours
     url: str | None = None
     chesscom_uuid: str | None = None
     played_at: str | None = None
@@ -235,15 +308,34 @@ def insert_game(conn: sqlite3.Connection, game: NewGame) -> int | None:
     return cur.lastrowid if cur.rowcount == 1 else None
 
 
+def find_game_id(conn: sqlite3.Connection, content_key: str) -> int | None:
+    row = conn.execute("SELECT id FROM games WHERE content_key = ?", (content_key,)).fetchone()
+    return row["id"] if row else None
+
+
+def set_favorite(conn: sqlite3.Connection, game_id: int, favorite: bool) -> bool:
+    """Star or unstar a game; False if there is no such game."""
+    with conn:
+        cur = conn.execute("UPDATE games SET favorite = ? WHERE id = ?", (int(favorite), game_id))
+    return cur.rowcount == 1
+
+
 def get_game(conn: sqlite3.Connection, game_id: int) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
 
 
 def list_games(conn: sqlite3.Connection, status: str | None = None) -> list[sqlite3.Row]:
     sql = """
-        SELECT g.*, (SELECT count(*) FROM moves m
-                     WHERE m.game_id = g.id AND m.category IS NOT NULL
-                       AND m.color = g.user_color) AS mistakes
+        SELECT g.*,
+               (SELECT count(*) FROM moves m
+                WHERE m.game_id = g.id AND m.category IS NOT NULL
+                  AND (g.user_color = 'both' OR m.color = g.user_color)) AS mistakes,
+               (SELECT count(*) FROM moves m
+                WHERE m.game_id = g.id AND m.category IS NOT NULL
+                  AND m.color = 'white') AS mistakes_white,
+               (SELECT count(*) FROM moves m
+                WHERE m.game_id = g.id AND m.category IS NOT NULL
+                  AND m.color = 'black') AS mistakes_black
         FROM games g
     """
     args: tuple[str, ...] = ()
@@ -252,6 +344,77 @@ def list_games(conn: sqlite3.Connection, status: str | None = None) -> list[sqli
         args = (status,)
     sql += " ORDER BY coalesce(g.played_at, g.imported_at) DESC, g.id DESC"
     return conn.execute(sql, args).fetchall()
+
+
+GROUPS = ("online", "local", "favorites")
+OUTCOMES = ("win", "loss", "draw", "unfinished")
+SORTS = ("date", "mistakes_desc", "mistakes_asc")
+
+
+def outcome(game: sqlite3.Row | dict) -> str:
+    """win, loss, draw or unfinished, from the user's side.
+
+    In a game against yourself you are on both sides, so a decisive result
+    is neither a win nor a loss: it counts as `decided`.
+    """
+    result = game["result"]
+    if result == "1/2-1/2":
+        return "draw"
+    if result not in ("1-0", "0-1"):
+        return "unfinished"
+    if game["user_color"] == "both":
+        return "decided"
+    won = (result == "1-0") == (game["user_color"] == "white")
+    return "win" if won else "loss"
+
+
+def _matches(game: sqlite3.Row, query: str) -> bool:
+    """Match a Matemortem id (12 or #12), a Chess.com game id or link, or a name."""
+    q = query.strip().lower()
+    if not q:
+        return True
+    if q.startswith("#") and q[1:].isdigit():
+        return game["id"] == int(q[1:])
+    url = (game["url"] or "").lower()
+    uuid = (game["chesscom_uuid"] or "").lower()
+    if q.isdigit():
+        return game["id"] == int(q) or url.rstrip("/").endswith("/" + q)
+    if "chess.com" in q or "/" in q:
+        tail = q.split("?")[0].rstrip("/").rsplit("/", 1)[-1]
+        return bool(tail) and (url.rstrip("/").endswith("/" + tail) or uuid == tail)
+    if uuid and q == uuid:
+        return True
+    return q in game["white"].lower() or q in game["black"].lower()
+
+
+def query_games(
+    conn: sqlite3.Connection,
+    group: str = "online",
+    result: str | None = None,
+    sort: str = "date",
+    query: str = "",
+) -> list[sqlite3.Row]:
+    """The games list as the GUI shows it: one group, filtered and sorted."""
+    rows = list_games(conn)
+    if group == "online":
+        rows = [r for r in rows if r["source"] not in LOCAL_SOURCES]
+    elif group == "local":
+        rows = [r for r in rows if r["source"] in LOCAL_SOURCES]
+    elif group == "favorites":
+        rows = [r for r in rows if r["favorite"]]
+    else:
+        raise ValueError(f"unknown group {group!r}")
+    if result:
+        rows = [r for r in rows if outcome(r) == result]
+    if query.strip():
+        rows = [r for r in rows if _matches(r, query)]
+    if sort == "mistakes_desc":
+        rows.sort(key=lambda r: -r["mistakes"])  # stable: newest first among equals
+    elif sort == "mistakes_asc":
+        rows.sort(key=lambda r: r["mistakes"])
+    elif sort != "date":
+        raise ValueError(f"unknown sort {sort!r}")
+    return rows
 
 
 def next_pending(conn: sqlite3.Connection) -> sqlite3.Row | None:
@@ -359,6 +522,7 @@ def sync_drills(conn: sqlite3.Connection, game_id: int) -> None:
         SELECT m.ply, m.fen_before, m.category, m.uci
         FROM moves m JOIN games g ON g.id = m.game_id
         WHERE m.game_id = ? AND m.category IS NOT NULL AND m.color = g.user_color
+          AND g.source NOT IN ('local', 'engine')
         """,
         (game_id,),
     ).fetchall()

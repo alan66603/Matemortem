@@ -179,7 +179,7 @@ def classify(
 
 def iter_analysis(
     game: chess.pgn.Game,
-    color: chess.Color,
+    color: chess.Color | None,
     engine: chess.engine.SimpleEngine | None,
     *,
     limit: chess.engine.Limit = DEFAULT_LIMIT,
@@ -187,7 +187,8 @@ def iter_analysis(
 ) -> Iterator[MoveAnalysis]:
     """Analyze the mainline move by move, yielding each result as it is ready.
 
-    Every move gets evaluations; only `color`'s moves are classified.
+    Every move gets evaluations; only `color`'s moves are classified
+    (both sides' with `color=None`, for games you played against yourself).
     With `engine=None`, only the engine-free categories (1 and 2) are found.
     """
     board = game.board()
@@ -212,7 +213,7 @@ def iter_analysis(
             best_pv=_san_line(board_before, current.pv),
             reply_pv=_san_line(board, nxt.pv),
         )
-        if ma.color == color:
+        if color is None or ma.color == color:
             exact = check_move(board_before, move)
             if exact is not None:
                 ma.category, mates = exact
