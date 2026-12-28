@@ -14,3 +14,17 @@
     apply();
   };
 })();
+
+// If the app's modules fail to load (say a stale cache after an update),
+// say so instead of leaving a blank page.
+window.addEventListener("load", function () {
+  setTimeout(function () {
+    var app = document.getElementById("app");
+    if (!app || app.children.length) return;
+    app.innerHTML =
+      '<div class="container py-5"><div class="alert alert-warning">' +
+      "<strong>Matemortem 沒有載入成功。</strong> 請按 Ctrl+F5（Mac：Cmd+Shift+R）強制重新整理。<br>" +
+      "Matemortem did not load. Press Ctrl+F5 (Mac: Cmd+Shift+R) to reload without the cache." +
+      "</div></div>";
+  }, 4000);
+});

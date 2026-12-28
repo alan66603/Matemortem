@@ -231,3 +231,14 @@ def test_theme_follows_the_system_and_the_setting(server, page):
     assert page.evaluate(theme) == "light"  # kept, and set before the page draws
     page.locator("#set-theme").select_option("auto")
     assert page.evaluate(theme) == "dark"
+
+
+def test_broken_modules_show_a_hint_not_a_blank_page(server, page):
+    # Simulate a stale or broken module: the app never starts.
+    page.route(
+        "**/static/js/app.js",
+        lambda route: route.fulfill(body="import './nope.js';", content_type="text/javascript"),
+    )
+    page.goto(server)
+    page.wait_for_selector(".alert-warning", timeout=10000)
+    assert "Ctrl+F5" in page.locator(".alert-warning").inner_text()

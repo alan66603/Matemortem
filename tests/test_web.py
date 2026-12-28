@@ -42,6 +42,14 @@ def test_static_files_are_served(client):
     assert client.get("/static/pieces/cburnett/wK.svg").status_code == 200
 
 
+def test_static_files_are_revalidated(client):
+    # An update must never leave the browser running old modules with new ones.
+    first = client.get("/static/js/app.js")
+    assert first.headers["cache-control"] == "no-cache"
+    again = client.get("/static/js/app.js", headers={"If-None-Match": first.headers["etag"]})
+    assert again.status_code == 304
+
+
 def test_api_requires_the_token(app):
     with TestClient(app) as c:
         assert c.get("/api/status").status_code == 403

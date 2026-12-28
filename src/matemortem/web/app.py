@@ -184,7 +184,13 @@ def create_app(
             sent = request.headers.get(TOKEN_HEADER, "")
             if not secrets.compare_digest(sent, app.state.token):
                 return JSONResponse({"detail": "missing or wrong token"}, status_code=403)
-        return await call_next(request)
+        response = await call_next(request)
+        if request.url.path.startswith("/static/"):
+            # Revalidate every time (a cheap 304 when unchanged). Without this
+            # a browser may mix cached old modules with new ones after an
+            # update, and one missing export leaves the page blank.
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
     # --- page ---------------------------------------------------------------
 
