@@ -1,0 +1,347 @@
+"""Local web server for the GUI.
+
+Only meant for the user's own machine: it binds to 127.0.0.1 and rejects
+requests whose Host or Origin is not local (DNS rebinding), and every /api
+request must carry the per-run token embedded in the page, so other
+websites cannot drive it from the user's browser.
+"""
+
+from __future__ import annotations
+
+import os
+import secrets
+import sqlite3
+import threading
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Annotated, Any
+from urllib.parse import urlsplit
+
+import chess
+import chess.engine
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from matemortem import __version__, db
+from matemortem.analysis import Thresholds
+from matemortem.chesscom import ChessComClient, ChessComError
+from matemortem.engine import Evaluation
+from matemortem.fetcher import FetchReport, fetch_games
+from matemortem.importer import parse_pgn_text
+from matemortem.worker import BackgroundWorker
+
+STATIC = Path(__file__).parent / "static"
+TOKEN_HEADER = "X-Matemortem-Token"
+TOKEN_PLACEHOLDER = "__MATEMORTEM_TOKEN__"
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+SETTING_KEYS = ("username", "contact", "stockfish", "language")
+
+
+@dataclass
+class FetchJob:
+    running: bool = False
+    username: str | None = None
+    report: FetchReport | None = None
+    error: str | None = None
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+
+class SettingsIn(BaseModel):
+    username: str | None = None
+    contact: str | None = None
+    stockfish: str | None = None
+    language: str | None = None
+
+
+class ImportIn(BaseModel):
+    pgn: str
+    color: str | None = None  # "white" / "black"; default: match the username
+
+
+class FetchIn(BaseModel):
+    months: int = 3
+    everything: bool = False
+
+
+def get_conn(request: Request) -> Iterator[sqlite3.Connection]:
+    """One database connection per request."""
+    c = db.connect(request.app.state.db_path)
+    try:
+        yield c
+    finally:
+        c.close()
+
+
+Conn = Annotated[sqlite3.Connection, Depends(get_conn)]
+
+
+def create_app(
+    db_path: str | os.PathLike[str] | None = None,
+    *,
+    token: str | None = None,
+    use_engine: bool = True,
+    depth: int = 18,
+    thresholds: Thresholds | None = None,
+    extra_hosts: set[str] | None = None,
+    start_worker: bool = True,
+) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        if start_worker:
+            worker.start()
+        yield
+        worker.stop(timeout=10)
+
+    app = FastAPI(
+        title="Matemortem", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan
+    )
+    app.state.db_path = db_path
+    app.state.token = token or secrets.token_urlsafe(24)
+    app.state.hosts = LOCAL_HOSTS | (extra_hosts or set())
+    app.state.fetch_job = FetchJob()
+
+    conn = db.connect(db_path)
+    stockfish = db.get_setting(conn, "stockfish")
+    conn.close()
+    worker = BackgroundWorker(
+        db_path,
+        stockfish=stockfish,
+        use_engine=use_engine,
+        limit=chess.engine.Limit(depth=depth),
+        thresholds=thresholds or Thresholds(),
+    )
+    app.state.worker = worker
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):  # type: ignore[no-untyped-def]
+        host = urlsplit(f"//{request.headers.get('host', '')}").hostname or ""
+        if host not in app.state.hosts:
+            return JSONResponse({"detail": "forbidden host"}, status_code=403)
+        origin = request.headers.get("origin")
+        if origin and (urlsplit(origin).hostname or "") not in app.state.hosts:
+            return JSONResponse({"detail": "forbidden origin"}, status_code=403)
+        if request.url.path.startswith("/api/"):
+            sent = request.headers.get(TOKEN_HEADER, "")
+            if not secrets.compare_digest(sent, app.state.token):
+                return JSONResponse({"detail": "missing or wrong token"}, status_code=403)
+        return await call_next(request)
+
+    # --- page ---------------------------------------------------------------
+
+    @app.get("/", response_class=HTMLResponse)
+    def index() -> Response:
+        html = (STATIC / "index.html").read_text(encoding="utf-8")
+        return HTMLResponse(
+            html.replace(TOKEN_PLACEHOLDER, app.state.token),
+            headers={"Cache-Control": "no-store"},
+        )
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    # --- status and settings ----------------------------------------------------
+
+    @app.get("/api/status")
+    def status(conn: Conn) -> dict[str, Any]:
+        counts = dict.fromkeys(("pending", "running", "done", "failed"), 0)
+        for row in conn.execute("SELECT status, count(*) FROM games GROUP BY status"):
+            counts[row[0]] = row[1]
+        p = worker.progress
+        job = app.state.fetch_job
+        return {
+            "version": __version__,
+            "queue": counts,
+            "worker": {
+                "running": worker.running,
+                "engine": worker.engine_name,
+                "error": str(worker.error) if worker.error else None,
+                "progress": (
+                    {"game_id": p.game_id, "ply": p.ply, "total_plies": p.total_plies}
+                    if p
+                    else None
+                ),
+            },
+            "fetch": {
+                "running": job.running,
+                "username": job.username,
+                "error": job.error,
+                "report": _report_dict(job.report),
+            },
+        }
+
+    @app.get("/api/settings")
+    def get_settings(conn: Conn) -> dict[str, str | None]:
+        return {k: db.get_setting(conn, k) for k in SETTING_KEYS}
+
+    @app.put("/api/settings")
+    def put_settings(body: SettingsIn, conn: Conn) -> dict[str, str | None]:
+        for key, value in body.model_dump(exclude_unset=True).items():
+            if value is None or value == "":
+                with conn:
+                    conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+            else:
+                db.set_setting(conn, key, value.strip())
+        if "stockfish" in body.model_fields_set:
+            worker.stockfish = db.get_setting(conn, "stockfish")
+        return {k: db.get_setting(conn, k) for k in SETTING_KEYS}
+
+    @app.post("/api/worker/start")
+    def worker_start() -> dict[str, bool]:
+        worker.start()
+        return {"running": worker.running}
+
+    @app.post("/api/worker/stop")
+    def worker_stop() -> dict[str, bool]:
+        worker.stop(timeout=30)
+        return {"running": worker.running}
+
+    # --- games ----------------------------------------------------------------
+
+    @app.get("/api/games")
+    def games(conn: Conn) -> list[dict[str, Any]]:
+        return [_game_dict(r) for r in db.list_games(conn)]
+
+    @app.get("/api/games/{game_id}")
+    def game(game_id: int, conn: Conn) -> dict[str, Any]:
+        row = db.get_game(conn, game_id)
+        if row is None:
+            raise HTTPException(404, "no such game")
+        out = _game_dict(row)
+        out["pgn"] = row["pgn"]
+        out["moves"] = [_move_dict(m) for m in db.get_moves(conn, game_id)]
+        return out
+
+    @app.post("/api/games/{game_id}/reanalyze")
+    def reanalyze(game_id: int, conn: Conn) -> dict[str, str]:
+        if db.get_game(conn, game_id) is None:
+            raise HTTPException(404, "no such game")
+        db.requeue(conn, [game_id])
+        worker.start()
+        return {"status": "pending"}
+
+    @app.post("/api/import")
+    def import_pgn(body: ImportIn, conn: Conn) -> dict[str, Any]:
+        color = None
+        if body.color in ("white", "black"):
+            color = db.parse_color(body.color)
+        username = db.get_setting(conn, "username")
+        added, duplicates, errors = [], 0, []
+        for parsed in parse_pgn_text(body.pgn, username=username, color=color):
+            if parsed.game is None:
+                errors.append({"game": parsed.index, "error": parsed.error})
+                continue
+            game_id = db.insert_game(conn, parsed.game)
+            if game_id is None:
+                duplicates += 1
+            else:
+                added.append(game_id)
+        if not added and not duplicates and not errors:
+            raise HTTPException(400, "no games found")
+        if added:
+            worker.start()
+        return {"added": added, "duplicates": duplicates, "errors": errors}
+
+    @app.post("/api/fetch", status_code=202)
+    def fetch(body: FetchIn, conn: Conn) -> dict[str, Any]:
+        username = db.get_setting(conn, "username")
+        if not username:
+            raise HTTPException(400, "set your Chess.com username first")
+        job: FetchJob = app.state.fetch_job
+        with job.lock:
+            if job.running:
+                raise HTTPException(409, "a fetch is already running")
+            job.running, job.username, job.report, job.error = True, username, None, None
+        contact = db.get_setting(conn, "contact")
+        threading.Thread(
+            target=_run_fetch,
+            args=(app, username, contact, body.months, body.everything),
+            name="matemortem-fetch",
+            daemon=True,
+        ).start()
+        return {"running": True}
+
+    return app
+
+
+def _run_fetch(app: FastAPI, username: str, contact: str | None, months: int, every: bool) -> None:
+    job: FetchJob = app.state.fetch_job
+    conn = db.connect(app.state.db_path)
+    try:
+        with ChessComClient(contact=contact) as client:
+            job.report = fetch_games(conn, client, username, months=months, everything=every)
+        if job.report.added:
+            app.state.worker.start()
+    except ChessComError as exc:
+        job.error = str(exc)
+    except Exception as exc:  # noqa: BLE001 - shown in the GUI
+        job.error = f"{type(exc).__name__}: {exc}"
+    finally:
+        conn.close()
+        job.running = False
+
+
+def _report_dict(r: FetchReport | None) -> dict[str, Any] | None:
+    if r is None:
+        return None
+    return {
+        "months_checked": r.months_checked,
+        "months_unchanged": r.months_unchanged,
+        "added": r.added,
+        "duplicates": r.duplicates,
+        "skipped": r.skipped,
+    }
+
+
+def _game_dict(r: sqlite3.Row) -> dict[str, Any]:
+    keys = r.keys()
+    return {
+        "id": r["id"],
+        "source": r["source"],
+        "url": r["url"],
+        "white": r["white"],
+        "black": r["black"],
+        "user_color": r["user_color"],
+        "played_at": r["played_at"],
+        "time_class": r["time_class"],
+        "time_control": r["time_control"],
+        "result": r["result"],
+        "status": r["status"],
+        "error": r["error"],
+        "engine": r["engine"],
+        "depth": r["depth"],
+        "mistakes": r["mistakes"] if "mistakes" in keys else None,
+    }
+
+
+def _move_dict(m: sqlite3.Row) -> dict[str, Any]:
+    def ev(text: str | None) -> dict[str, Any] | None:
+        if text is None:
+            return None
+        e = Evaluation.from_text(text)
+        return {
+            "text": text,
+            "label": str(e),
+            "cp": e.cp(),
+            "mate": e.mate(),
+            "white_win": round(e.win_percent(chess.WHITE), 1),
+        }
+
+    return {
+        "ply": m["ply"],
+        "move_number": m["move_number"],
+        "color": m["color"],
+        "san": m["san"],
+        "uci": m["uci"],
+        "fen_before": m["fen_before"],
+        "before": ev(m["eval_before"]),
+        "after": ev(m["eval_after"]),
+        "best_pv": m["best_pv"].split(),
+        "reply_pv": m["reply_pv"].split(),
+        "category": m["category"],
+        "mating_moves": m["mating_moves"].split(),
+        "material_lost": m["material_lost"],
+        "material_missed": m["material_missed"],
+    }

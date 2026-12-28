@@ -105,8 +105,19 @@ def run_worker(
     return report
 
 
+@dataclass(frozen=True)
+class Progress:
+    game_id: int
+    ply: int  # last ply saved, -1 before the first
+    total_plies: int
+
+
 class BackgroundWorker:
-    """Runs `run_worker` in a thread with its own database connection and engine."""
+    """Runs `run_worker` in a thread with its own database connection and engine.
+
+    Call `start()` whenever games are queued: it wakes a running worker, or
+    starts a new thread if the last one finished.
+    """
 
     def __init__(
         self,
@@ -118,21 +129,30 @@ class BackgroundWorker:
         thresholds: Thresholds = DEFAULT_THRESHOLDS,
     ) -> None:
         self._db_path = db_path
-        self._stockfish = stockfish
+        self.stockfish = stockfish
         self._use_engine = use_engine
         self._limit = limit
         self._thresholds = thresholds
         self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._lock = threading.Lock()
+        self._exiting = False
         self._thread: threading.Thread | None = None
-        self.report: WorkerReport | None = None
+        self.report = WorkerReport()
         self.error: BaseException | None = None
+        self.engine_name: str | None = None
+        self.progress: Progress | None = None
 
     def start(self) -> None:
-        if self._thread is not None and self._thread.is_alive():
-            return
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._run, name="matemortem-worker", daemon=True)
-        self._thread.start()
+        with self._lock:
+            self._wake.set()
+            if self._thread is not None and self._thread.is_alive() and not self._exiting:
+                return
+            self._stop.clear()
+            self._exiting = False
+            self.error = None
+            self._thread = threading.Thread(target=self._run, name="matemortem-worker", daemon=True)
+            self._thread.start()
 
     def stop(self, timeout: float | None = None) -> None:
         self._stop.set()
@@ -144,20 +164,50 @@ class BackgroundWorker:
 
     @property
     def running(self) -> bool:
-        return self._thread is not None and self._thread.is_alive()
+        return self._thread is not None and self._thread.is_alive() and not self._exiting
+
+    def _on_game(self, row: sqlite3.Row) -> None:
+        game = chess.pgn.read_game(io.StringIO(row["pgn"]))
+        total = sum(1 for _ in game.mainline_moves()) if game is not None else 0
+        self.progress = Progress(row["id"], -1, total)
+
+    def _on_move(self, game_id: int, ply: int) -> None:
+        if self.progress is not None:
+            self.progress = Progress(game_id, ply, self.progress.total_plies)
 
     def _run(self) -> None:
         conn = db.connect(self._db_path)
         engine = None
         try:
             if self._use_engine:
-                engine = open_engine(self._stockfish)
-            self.report = run_worker(
-                conn, engine, limit=self._limit, thresholds=self._thresholds, stop=self._stop
-            )
+                engine = open_engine(self.stockfish)
+                self.engine_name = engine_name(engine)
+            while True:
+                self._wake.clear()
+                report = run_worker(
+                    conn,
+                    engine,
+                    limit=self._limit,
+                    thresholds=self._thresholds,
+                    stop=self._stop,
+                    on_game=self._on_game,
+                    on_move=self._on_move,
+                )
+                self.report.done.extend(report.done)
+                self.report.failed.update(report.failed)
+                self.progress = None
+                with self._lock:
+                    # Games queued after the last empty check set _wake.
+                    if self._stop.is_set() or not self._wake.is_set():
+                        self.report.stopped = self._stop.is_set()
+                        self._exiting = True
+                        break
         except BaseException as exc:  # noqa: BLE001 - surfaced through .error
             self.error = exc
+            with self._lock:
+                self._exiting = True
         finally:
+            self.progress = None
             if engine is not None:
                 engine.quit()
             conn.close()

@@ -104,3 +104,18 @@ def test_worker_with_engine_stores_classified_moves(engine, conn):
     assert by_move[(16, "black")]["category"] in {"hung_material", "missed_tactic"}
     assert by_move[(16, "black")]["best_pv"].startswith("Bxh2+")
     assert all(r["eval_before"] for r in by_move.values())
+
+
+def test_background_worker_restarts_for_new_games(tmp_path):
+    path = tmp_path / "bg.db"
+    conn = db.connect(path)
+    worker = BackgroundWorker(path, use_engine=False)
+    worker.start()
+    worker.join(timeout=30)
+    assert worker.report.done == []
+
+    gid = _add(conn, "game1")
+    worker.start()
+    worker.join(timeout=30)
+    assert worker.report.done == [gid]
+    assert worker.progress is None and not worker.running

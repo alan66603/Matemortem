@@ -43,6 +43,8 @@ LABELS = {
 SETTINGS = {
     "username": "your Chess.com username (also used to tell your side in pasted PGN)",
     "contact": "contact info added to the User-Agent sent to Chess.com (optional)",
+    "stockfish": "path to the Stockfish executable (overrides $STOCKFISH_PATH)",
+    "language": "GUI language: zh-TW or en",
 }
 
 
@@ -104,6 +106,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
     ga = sub.add_parser("games", help="list stored games")
     ga.add_argument("--status", choices=["pending", "running", "done", "failed"])
+
+    sv = sub.add_parser("serve", help="open the GUI in your browser")
+    sv.add_argument("--port", type=int, default=8765, help="local port (default 8765)")
+    sv.add_argument("--no-browser", action="store_true", help="do not open a browser")
+    sv.add_argument("--depth", type=int, default=18, help="engine depth for the analysis queue")
+    sv.add_argument("--no-engine", action="store_true", help="queue runs mate-in-1 checks only")
 
     sh = sub.add_parser("show", help="show the mistakes of a stored game")
     sh.add_argument("id", type=int)
@@ -170,11 +178,13 @@ def _format_move(
     return line.rstrip()
 
 
-def _open_engine_or_explain(args: argparse.Namespace) -> chess.engine.SimpleEngine | None:
+def _open_engine_or_explain(
+    args: argparse.Namespace, setting: str | None = None
+) -> chess.engine.SimpleEngine | None:
     if args.no_engine:
         return None
     try:
-        return open_engine(args.stockfish)
+        return open_engine(args.stockfish or setting)
     except StockfishNotFoundError as exc:
         print(f"error: {exc}", file=sys.stderr)
         print("hint: use --no-engine for the mate-in-1 checks only", file=sys.stderr)
@@ -298,7 +308,7 @@ def cmd_worker(args: argparse.Namespace) -> int:
         if missing:
             raise SystemExit(f"error: no game with id {', '.join(map(str, missing))}")
         db.requeue(conn, args.reanalyze)
-    engine = _open_engine_or_explain(args)
+    engine = _open_engine_or_explain(args, db.get_setting(conn, "stockfish"))
     limit = chess.engine.Limit(depth=args.depth)
 
     def on_game(row: sqlite3.Row) -> None:
@@ -339,6 +349,32 @@ def cmd_games(args: argparse.Namespace) -> int:
             f"#{r['id']:<5} {date:<10}  {r['status']:<7}  {you}  {mistakes:>3}  "
             f"{r['white']} vs {r['black']}  {r['result'] or ''}".rstrip()
         )
+    return 0
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    import socket
+    import threading
+    import webbrowser
+
+    import uvicorn
+
+    from matemortem.web.app import create_app
+
+    with socket.socket() as probe:
+        try:
+            probe.bind(("127.0.0.1", args.port))
+        except OSError:
+            raise SystemExit(
+                f"error: port {args.port} is in use; is Matemortem already running? "
+                "Try --port with another number."
+            ) from None
+    app = create_app(args.db, use_engine=not args.no_engine, depth=args.depth)
+    url = f"http://127.0.0.1:{args.port}/"
+    print(f"Matemortem is running at {url} (Ctrl-C to quit)")
+    if not args.no_browser:
+        threading.Timer(1.0, webbrowser.open, args=(url,)).start()
+    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
     return 0
 
 
@@ -384,6 +420,7 @@ COMMANDS = {
     "worker": cmd_worker,
     "games": cmd_games,
     "show": cmd_show,
+    "serve": cmd_serve,
 }
 
 

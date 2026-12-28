@@ -101,7 +101,9 @@ def connect(path: str | os.PathLike[str] | None = None) -> sqlite3.Connection:
     p = Path(path) if path is not None else default_path()
     if str(p) != ":memory:":
         p.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(p, timeout=30)
+    # Each connection is used by one request or thread at a time, but a
+    # request may start and finish on different threadpool threads.
+    conn = sqlite3.connect(p, timeout=30, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     if str(p) != ":memory:":
