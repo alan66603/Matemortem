@@ -1,0 +1,348 @@
+"""SQLite storage.
+
+Schema changes are applied in order from MIGRATIONS and tracked with
+`PRAGMA user_version`, so an older database upgrades in place.
+"""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+import chess
+import platformdirs
+
+from matemortem.analysis import MoveAnalysis
+
+ENV_VAR = "MATEMORTEM_DB"
+
+MIGRATIONS: list[str] = [
+    # 1: initial schema
+    """
+    CREATE TABLE settings (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+
+    CREATE TABLE games (
+        id            INTEGER PRIMARY KEY,
+        content_key   TEXT NOT NULL UNIQUE,
+        source        TEXT NOT NULL CHECK (source IN ('chesscom', 'pgn')),
+        url           TEXT UNIQUE,
+        chesscom_uuid TEXT,
+        pgn           TEXT NOT NULL,
+        white         TEXT NOT NULL,
+        black         TEXT NOT NULL,
+        user_color    TEXT NOT NULL CHECK (user_color IN ('white', 'black')),
+        played_at     TEXT,
+        time_class    TEXT,
+        time_control  TEXT,
+        result        TEXT,
+        imported_at   TEXT NOT NULL,
+        status        TEXT NOT NULL DEFAULT 'pending'
+                      CHECK (status IN ('pending', 'running', 'done', 'failed')),
+        error         TEXT,
+        engine        TEXT,
+        depth         INTEGER,
+        analyzed_at   TEXT
+    );
+    CREATE INDEX games_status ON games (status);
+    CREATE INDEX games_played_at ON games (played_at);
+
+    CREATE TABLE moves (
+        game_id         INTEGER NOT NULL REFERENCES games (id) ON DELETE CASCADE,
+        ply             INTEGER NOT NULL,
+        move_number     INTEGER NOT NULL,
+        color           TEXT NOT NULL CHECK (color IN ('white', 'black')),
+        san             TEXT NOT NULL,
+        uci             TEXT NOT NULL,
+        fen_before      TEXT NOT NULL,
+        eval_before     TEXT,
+        eval_after      TEXT,
+        best_pv         TEXT NOT NULL DEFAULT '',
+        reply_pv        TEXT NOT NULL DEFAULT '',
+        category        TEXT,
+        mating_moves    TEXT NOT NULL DEFAULT '',
+        material_lost   INTEGER,
+        material_missed INTEGER,
+        PRIMARY KEY (game_id, ply)
+    );
+    CREATE INDEX moves_category ON moves (category) WHERE category IS NOT NULL;
+
+    CREATE TABLE fetch_state (
+        username      TEXT NOT NULL,
+        archive_url   TEXT NOT NULL,
+        etag          TEXT,
+        last_modified TEXT,
+        fetched_at    TEXT NOT NULL,
+        PRIMARY KEY (username, archive_url)
+    );
+    """,
+]
+
+
+def default_path() -> Path:
+    env = os.environ.get(ENV_VAR)
+    if env:
+        return Path(env).expanduser()
+    return Path(platformdirs.user_data_dir("Matemortem", appauthor=False)) / "matemortem.db"
+
+
+def now_utc() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def connect(path: str | os.PathLike[str] | None = None) -> sqlite3.Connection:
+    """Open (and create or upgrade) the database."""
+    p = Path(path) if path is not None else default_path()
+    if str(p) != ":memory:":
+        p.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(p, timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    if str(p) != ":memory:":
+        # WAL lets the GUI read while the worker writes.
+        conn.execute("PRAGMA journal_mode = WAL")
+    migrate(conn)
+    return conn
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version > len(MIGRATIONS):
+        raise RuntimeError(
+            f"database schema version {version} is newer than this Matemortem "
+            f"(supports {len(MIGRATIONS)}); upgrade Matemortem"
+        )
+    for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
+        # One transaction per migration, so a failure leaves the old version.
+        conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {number};\nCOMMIT;")
+
+
+# --- settings ---------------------------------------------------------------
+
+
+def get_setting(conn: sqlite3.Connection, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else None
+
+
+def set_setting(conn: sqlite3.Connection, key: str, value: str) -> None:
+    with conn:
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?) "
+            "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+
+
+# --- games ------------------------------------------------------------------
+
+
+def color_name(color: chess.Color) -> str:
+    return "white" if color == chess.WHITE else "black"
+
+
+def parse_color(name: str) -> chess.Color:
+    return chess.WHITE if name == "white" else chess.BLACK
+
+
+@dataclass(frozen=True)
+class NewGame:
+    content_key: str
+    source: str
+    pgn: str
+    white: str
+    black: str
+    user_color: chess.Color
+    url: str | None = None
+    chesscom_uuid: str | None = None
+    played_at: str | None = None
+    time_class: str | None = None
+    time_control: str | None = None
+    result: str | None = None
+
+
+def insert_game(conn: sqlite3.Connection, game: NewGame) -> int | None:
+    """Insert a game; return its id, or None if it is already stored."""
+    with conn:
+        cur = conn.execute(
+            """
+            INSERT INTO games (content_key, source, url, chesscom_uuid, pgn, white, black,
+                               user_color, played_at, time_class, time_control, result,
+                               imported_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT DO NOTHING
+            """,
+            (
+                game.content_key,
+                game.source,
+                game.url,
+                game.chesscom_uuid,
+                game.pgn,
+                game.white,
+                game.black,
+                color_name(game.user_color),
+                game.played_at,
+                game.time_class,
+                game.time_control,
+                game.result,
+                now_utc(),
+            ),
+        )
+    return cur.lastrowid if cur.rowcount == 1 else None
+
+
+def get_game(conn: sqlite3.Connection, game_id: int) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
+
+
+def list_games(conn: sqlite3.Connection, status: str | None = None) -> list[sqlite3.Row]:
+    sql = """
+        SELECT g.*, (SELECT count(*) FROM moves m
+                     WHERE m.game_id = g.id AND m.category IS NOT NULL
+                       AND m.color = g.user_color) AS mistakes
+        FROM games g
+    """
+    args: tuple[str, ...] = ()
+    if status is not None:
+        sql += " WHERE g.status = ?"
+        args = (status,)
+    sql += " ORDER BY coalesce(g.played_at, g.imported_at) DESC, g.id DESC"
+    return conn.execute(sql, args).fetchall()
+
+
+def next_pending(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    """Claim the oldest pending game by marking it running."""
+    while True:
+        row = conn.execute(
+            "SELECT id FROM games WHERE status = 'pending' "
+            "ORDER BY coalesce(played_at, imported_at), id LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return None
+        with conn:
+            # The status check makes the claim safe if another worker got there first.
+            claimed = conn.execute(
+                "UPDATE games SET status = 'running', error = NULL "
+                "WHERE id = ? AND status = 'pending'",
+                (row[0],),
+            ).rowcount
+        if claimed:
+            return get_game(conn, row[0])
+
+
+def reset_running(conn: sqlite3.Connection) -> int:
+    """Return interrupted games to the queue. Call when a worker starts."""
+    with conn:
+        return conn.execute("UPDATE games SET status = 'pending' WHERE status = 'running'").rowcount
+
+
+def requeue(conn: sqlite3.Connection, game_ids: Iterable[int] | None = None) -> int:
+    """Mark games for (re)analysis. None means every failed game."""
+    with conn:
+        if game_ids is None:
+            return conn.execute(
+                "UPDATE games SET status = 'pending' WHERE status = 'failed'"
+            ).rowcount
+        ids = list(game_ids)
+        conn.executemany("UPDATE games SET status = 'pending' WHERE id = ?", [(i,) for i in ids])
+        return len(ids)
+
+
+def start_analysis(conn: sqlite3.Connection, game_id: int) -> None:
+    """Drop old move rows so a re-run starts clean."""
+    with conn:
+        conn.execute("DELETE FROM moves WHERE game_id = ?", (game_id,))
+
+
+def save_move(conn: sqlite3.Connection, game_id: int, m: MoveAnalysis) -> None:
+    with conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO moves
+                (game_id, ply, move_number, color, san, uci, fen_before, eval_before,
+                 eval_after, best_pv, reply_pv, category, mating_moves, material_lost,
+                 material_missed)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                game_id,
+                m.ply,
+                m.move_number,
+                color_name(m.color),
+                m.san,
+                m.move.uci(),
+                m.fen_before,
+                m.before.to_text() if m.before else None,
+                m.after.to_text() if m.after else None,
+                " ".join(m.best_pv),
+                " ".join(m.reply_pv),
+                m.category.value if m.category else None,
+                " ".join(m.mating_moves),
+                m.material_lost,
+                m.material_missed,
+            ),
+        )
+
+
+def finish_analysis(
+    conn: sqlite3.Connection, game_id: int, *, engine: str | None, depth: int | None
+) -> None:
+    with conn:
+        conn.execute(
+            "UPDATE games SET status = 'done', error = NULL, engine = ?, depth = ?, "
+            "analyzed_at = ? WHERE id = ?",
+            (engine, depth, now_utc(), game_id),
+        )
+
+
+def fail_analysis(conn: sqlite3.Connection, game_id: int, error: str) -> None:
+    with conn:
+        conn.execute("UPDATE games SET status = 'failed', error = ? WHERE id = ?", (error, game_id))
+
+
+def get_moves(conn: sqlite3.Connection, game_id: int) -> list[sqlite3.Row]:
+    return conn.execute("SELECT * FROM moves WHERE game_id = ? ORDER BY ply", (game_id,)).fetchall()
+
+
+# --- fetch state ------------------------------------------------------------
+
+
+def get_fetch_state(
+    conn: sqlite3.Connection, username: str, archive_url: str
+) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM fetch_state WHERE username = ? AND archive_url = ?",
+        (username, archive_url),
+    ).fetchone()
+
+
+def set_fetch_state(
+    conn: sqlite3.Connection,
+    username: str,
+    archive_url: str,
+    *,
+    etag: str | None,
+    last_modified: str | None,
+) -> None:
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO fetch_state (username, archive_url, etag, last_modified, fetched_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (username, archive_url) DO UPDATE SET
+                etag = excluded.etag, last_modified = excluded.last_modified,
+                fetched_at = excluded.fetched_at
+            """,
+            (username, archive_url, etag, last_modified, now_utc()),
+        )
+
+
+def fetched_archives(conn: sqlite3.Connection, username: str) -> set[str]:
+    rows = conn.execute("SELECT archive_url FROM fetch_state WHERE username = ?", (username,))
+    return {r[0] for r in rows}

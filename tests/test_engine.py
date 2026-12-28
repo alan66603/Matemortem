@@ -79,3 +79,21 @@ def test_terminal_checkmate():
 
 def test_terminal_returns_none_for_ongoing_game():
     assert Evaluation.for_terminal(chess.Board()) is None
+
+
+@pytest.mark.parametrize("text", ["cp 0", "cp -135", "mate 3", "mate -2", "mate +0", "mate -0"])
+def test_evaluation_text_round_trip(text):
+    ev = Evaluation.from_text(text)
+    assert ev.to_text() == text
+    assert Evaluation.from_text(ev.to_text()) == ev
+
+
+def test_terminal_mate_text_keeps_the_winner():
+    black_won = Evaluation.from_text("mate -0")
+    assert black_won.win_percent(chess.BLACK) == 100.0
+    assert Evaluation.from_text("mate +0").win_percent(chess.WHITE) == 100.0
+
+
+def test_bad_evaluation_text():
+    with pytest.raises(ValueError):
+        Evaluation.from_text("wdl 1 2 3")

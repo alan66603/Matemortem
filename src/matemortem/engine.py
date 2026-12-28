@@ -94,6 +94,32 @@ class Evaluation:
             return cls(chess.engine.Cp(0))
         return None
 
+    def to_text(self) -> str:
+        """Compact form for storage: "cp 35", "mate 3", "mate -2".
+
+        A finished checkmate is "mate +0" (White has mated) or "mate -0"
+        (White is mated).
+        """
+        m = self.score.mate()
+        if m is None:
+            return f"cp {self.score.score()}"
+        if m == 0:
+            return "mate +0" if self.score == chess.engine.MateGiven else "mate -0"
+        return f"mate {m}"
+
+    @classmethod
+    def from_text(cls, text: str) -> Evaluation:
+        kind, _, value = text.partition(" ")
+        if kind == "cp":
+            return cls(chess.engine.Cp(int(value)))
+        if kind == "mate":
+            if value == "+0":
+                return cls(chess.engine.MateGiven)
+            if value == "-0":
+                return cls(-chess.engine.MateGiven)
+            return cls(chess.engine.Mate(int(value)))
+        raise ValueError(f"bad evaluation text: {text!r}")
+
     def pov(self, color: chess.Color) -> chess.engine.Score:
         return self.score if color == chess.WHITE else -self.score
 
