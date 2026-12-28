@@ -219,6 +219,12 @@ def _engine_drill(path, fen, category):
             "VALUES (?, 28, ?, ?, 'f2f3', ?, ?)",
             (gid, fen, category, LONG_AGO, LONG_AGO),
         )
+        # The mistake the drill comes from, so drill syncing keeps it.
+        conn.execute(
+            "INSERT INTO moves (game_id, ply, move_number, color, san, uci, fen_before, category) "
+            "VALUES (?, 28, 15, 'white', 'f3', 'f2f3', ?, ?)",
+            (gid, fen, category),
+        )
         conn.execute("UPDATE games SET status = 'done' WHERE id = ?", (gid,))
     conn.close()
 
