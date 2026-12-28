@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import os
 import sqlite3
 import sys
 from collections.abc import Sequence
@@ -362,6 +363,11 @@ def cmd_serve(args: argparse.Namespace) -> int:
     from matemortem.web.app import create_app
 
     with socket.socket() as probe:
+        # Match uvicorn: without this, sockets left in TIME_WAIT by the last
+        # run make the port look busy for a minute. (On Windows the flag
+        # would allow stealing a live port, and TIME_WAIT does not block.)
+        if os.name != "nt":
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             probe.bind(("127.0.0.1", args.port))
         except OSError:
