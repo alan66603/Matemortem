@@ -4,6 +4,7 @@ import { api } from "../api.js";
 import { clear, h } from "../dom.js";
 import { t } from "../i18n.js";
 import { onStatus } from "../state.js";
+import { confirmDialog, toast } from "../ui.js";
 
 export function formatDate(iso) {
   return iso ? iso.slice(0, 10) : "";
@@ -11,6 +12,20 @@ export function formatDate(iso) {
 
 const FILTER_KEY = "mm-games-filter";
 const GROUPS = ["online", "local", "favorites"];
+const STATE_BADGE = { pending: "text-bg-secondary", running: "text-bg-primary", done: "text-bg-success", failed: "text-bg-danger" };
+const OUTCOME_BADGE = { win: "text-bg-success", loss: "text-bg-danger", draw: "text-bg-secondary" };
+
+/** The result as a badge from your side (won, lost, ...), with the score. */
+export function outcomeBadge(g) {
+  const cls = OUTCOME_BADGE[g.outcome] || "bg-body-secondary text-body-secondary border";
+  const score = g.result && g.result !== "*" ? g.result : null;
+  return h(
+    "span",
+    { class: "d-inline-flex align-items-center gap-2" },
+    h("span", { class: `badge rounded-pill ${cls} outcome-${g.outcome}` }, t(`games.outcome.${g.outcome}`)),
+    score ? h("small", { class: "text-body-secondary" }, score) : null,
+  );
+}
 
 function loadFilter() {
   const base = { group: "online", result: "", sort: "date", q: "" };
@@ -61,7 +76,13 @@ export function paintStar(button, on) {
 
 /** Ask, then delete a local game. Resolves true if it was deleted. */
 export async function confirmDelete(g) {
-  if (!confirm(t("games.delete_confirm", { id: g.id }))) return false;
+  const ok = await confirmDialog({
+    title: t("games.delete_title"),
+    body: t("games.delete_confirm", { id: g.id }),
+    ok: t("games.delete"),
+    danger: true,
+  });
+  if (!ok) return false;
   await api.delete(`/api/games/${g.id}`);
   return true;
 }
@@ -73,18 +94,18 @@ export function starButton(on, onclick) {
 }
 
 export function gamesView() {
-  const list = h("div", { class: "mm-games" }, t("common.loading"));
-  const fetchMsg = h("div", { class: "mm-muted" });
-  const importMsg = h("div", { class: "mm-muted" });
+  const list = h("div", { class: "mm-games card" }, h("div", { class: "card-body text-body-secondary" }, t("common.loading")));
+  const fetchMsg = h("span", { class: "text-body-secondary small" });
+  const importMsg = h("div", { class: "text-body-secondary small" });
   const pgnBox = h("textarea", {
-    class: "mm-pgn",
+    class: "form-control mm-pgn mb-2",
     rows: 6,
     placeholder: '[Event "..."]\n1. e4 e5 2. Nf3 ...',
     spellcheck: "false",
   });
   const colorSel = h(
     "select",
-    {},
+    { class: "form-select w-auto" },
     h("option", { value: "" }, t("games.color_auto")),
     h("option", { value: "white" }, t("games.color_white")),
     h("option", { value: "black" }, t("games.color_black")),
@@ -93,11 +114,11 @@ export function gamesView() {
   let lastSignature = "";
   const filter = loadFilter();
 
-  const tabs = h("div", { class: "mm-row mm-tabs" });
-  const resultSel = h("select", { "aria-label": t("games.filter.result"), onchange: (e) => setFilter({ result: e.target.value }) });
+  const tabs = h("ul", { class: "nav nav-pills mm-tabs" });
+  const resultSel = h("select", { class: "form-select", "aria-label": t("games.filter.result"), onchange: (e) => setFilter({ result: e.target.value }) });
   const sortSel = h(
     "select",
-    { "aria-label": t("games.filter.sort"), onchange: (e) => setFilter({ sort: e.target.value }) },
+    { class: "form-select", "aria-label": t("games.filter.sort"), onchange: (e) => setFilter({ sort: e.target.value }) },
     ["date", "mistakes_desc", "mistakes_asc"].map((v) =>
       h("option", { value: v, selected: filter.sort === v }, t(`games.sort.${v}`)),
     ),
@@ -105,7 +126,7 @@ export function gamesView() {
   let searchTimer = null;
   const search = h("input", {
     type: "search",
-    class: "mm-search",
+    class: "form-control mm-search",
     value: filter.q,
     placeholder: t("games.search"),
     "aria-label": t("games.search"),
@@ -114,7 +135,7 @@ export function gamesView() {
       searchTimer = setTimeout(() => setFilter({ q: e.target.value }), 200);
     },
   });
-  const onlineTools = h("div", { class: "mm-stack" });
+  const onlineTools = h("div", { class: "d-flex flex-column gap-2" });
 
   function setFilter(change) {
     Object.assign(filter, change);
@@ -129,9 +150,18 @@ export function gamesView() {
     clear(tabs).append(
       ...GROUPS.map((g) =>
         h(
-          "button",
-          { class: `mm-btn ${filter.group === g ? "primary" : ""}`, onclick: () => setFilter({ group: g }) },
-          t(`games.group.${g}`),
+          "li",
+          { class: "nav-item" },
+          h(
+            "button",
+            {
+              type: "button",
+              class: `nav-link ${filter.group === g ? "active" : ""}`,
+              "aria-current": filter.group === g ? "page" : null,
+              onclick: () => setFilter({ group: g }),
+            },
+            t(`games.group.${g}`),
+          ),
         ),
       ),
     );
@@ -153,7 +183,7 @@ export function gamesView() {
       lastSignature = signature;
       renderList(games);
     } catch (e) {
-      clear(list).append(h("p", { class: "mm-error" }, t("common.error", { msg: e.message })));
+      clear(list).append(h("div", { class: "card-body text-danger" }, t("common.error", { msg: e.message })));
     }
   }
 
@@ -173,7 +203,9 @@ export function gamesView() {
   function renderList(games) {
     if (!games.length) {
       const filtered = filter.q.trim() || filter.result;
-      clear(list).append(h("p", { class: "mm-muted" }, t(filtered ? "games.no_match" : `games.empty.${filter.group}`)));
+      clear(list).append(
+        h("div", { class: "card-body text-body-secondary" }, t(filtered ? "games.no_match" : `games.empty.${filter.group}`)),
+      );
       return;
     }
     const rows = games.map((g) => {
@@ -184,25 +216,28 @@ export function gamesView() {
       return h(
         "tr",
         { class: `status-${g.status}`, onclick: () => (location.hash = `#/games/${g.id}`) },
-        h("td", { class: "star-cell" }, star),
-        h("td", { class: "num mm-muted" }, `#${g.id}`),
+        h("td", { class: "shrink" }, star),
+        h("td", { class: "num shrink text-body-secondary" }, `#${g.id}`),
         h("td", { class: "col-optional" }, formatDate(g.played_at)),
         h(
           "td",
           {},
           playersLabel(g),
-          filter.group === "favorites" ? h("span", { class: "mm-source" }, t(`games.source.${isLocal(g) ? "local" : "online"}`)) : null,
+          filter.group === "favorites"
+            ? h("span", { class: "badge rounded-pill bg-body-secondary text-body-secondary fw-normal ms-2" }, t(`games.source.${isLocal(g) ? "local" : "online"}`))
+            : null,
         ),
-        h("td", { class: `col-optional outcome-${g.outcome}` }, g.result && g.result !== "*" ? g.result : t("games.result.unfinished")),
-        h("td", {}, h("span", { class: `mm-state ${g.status}` }, t(`games.status.${g.status}`))),
+        h("td", { class: "col-optional" }, outcomeBadge(g)),
+        h("td", {}, h("span", { class: `badge ${STATE_BADGE[g.status]} mm-state ${g.status}` }, t(`games.status.${g.status}`))),
         h("td", { class: "num" }, g.status === "done" ? mistakesLabel(g) : ""),
         h(
           "td",
-          { class: "delete-cell" },
+          { class: "shrink" },
           isLocal(g)
             ? h(
                 "button",
                 {
+                  type: "button",
                   class: "mm-delete",
                   title: t("games.delete"),
                   "aria-label": t("games.delete"),
@@ -214,7 +249,7 @@ export function gamesView() {
                         load();
                       }
                     } catch (err) {
-                      alert(err.message);
+                      toast(err.message, "danger");
                     }
                   },
                 },
@@ -227,14 +262,14 @@ export function gamesView() {
     clear(list).append(
       h(
         "table",
-        { class: "mm-table" },
+        { class: "table table-hover align-middle mm-table" },
         h(
           "thead",
           {},
           h(
             "tr",
             {},
-            h("th", { "aria-label": t("games.col.favorite") }),
+            h("th", { class: "shrink", "aria-label": t("games.col.favorite") }),
             h("th", { class: "num" }, "#"),
             ["date", "players", "result", "status", "mistakes"].map((c) =>
               h("th", { class: c === "date" || c === "result" ? "col-optional" : null }, t(`games.col.${c}`)),
@@ -248,12 +283,12 @@ export function gamesView() {
   }
 
   async function startFetch(everything) {
-    fetchMsg.className = "mm-muted";
+    fetchMsg.className = "text-body-secondary small";
     try {
       await api.post("/api/fetch", { everything });
       fetchMsg.textContent = "…";
     } catch (e) {
-      fetchMsg.className = "mm-error";
+      fetchMsg.className = "text-danger small";
       fetchMsg.textContent = e.status === 400 ? t("games.need_username") : e.message;
     }
   }
@@ -261,7 +296,7 @@ export function gamesView() {
   async function doImport() {
     const pgn = pgnBox.value.trim();
     if (!pgn) return;
-    importMsg.className = "mm-muted";
+    importMsg.className = "text-body-secondary small";
     try {
       const r = await api.post("/api/import", { pgn, color: colorSel.value || null });
       clear(importMsg).append(
@@ -271,7 +306,7 @@ export function gamesView() {
         importMsg.append(
           h(
             "div",
-            { class: "mm-error" },
+            { class: "text-danger" },
             t("games.import_errors", { n: r.errors.length }),
             h("ul", {}, r.errors.map((e) => h("li", {}, `#${e.game}: ${e.error}`))),
           ),
@@ -281,7 +316,7 @@ export function gamesView() {
       }
       load();
     } catch (e) {
-      importMsg.className = "mm-error";
+      importMsg.className = "text-danger small";
       importMsg.textContent = e.message;
     }
   }
@@ -289,14 +324,14 @@ export function gamesView() {
   const unsubscribe = onStatus((s) => {
     const f = s.fetch;
     if (f.running) {
-      fetchMsg.className = "mm-muted";
+      fetchMsg.className = "text-body-secondary small";
       fetchMsg.textContent = t("status.fetching", { user: f.username });
     } else if (fetchWasRunning) {
       if (f.error) {
-        fetchMsg.className = "mm-error";
+        fetchMsg.className = "text-danger small";
         fetchMsg.textContent = f.error;
       } else if (f.report) {
-        fetchMsg.className = "mm-muted";
+        fetchMsg.className = "text-body-secondary small";
         fetchMsg.textContent = t("games.fetch_done", {
           added: f.report.added,
           dupes: f.report.duplicates,
@@ -310,33 +345,48 @@ export function gamesView() {
   onlineTools.append(
     h(
       "div",
-      { class: "mm-row" },
-      h("button", { class: "mm-btn primary", onclick: () => startFetch(false) }, t("games.fetch")),
-      h("button", { class: "mm-btn", onclick: () => startFetch(true) }, t("games.fetch_all")),
+      { class: "d-flex flex-wrap align-items-center gap-2" },
+      h("button", { type: "button", class: "btn btn-primary", onclick: () => startFetch(false) }, t("games.fetch")),
+      h("button", { type: "button", class: "btn btn-outline-secondary", onclick: () => startFetch(true) }, t("games.fetch_all")),
       fetchMsg,
     ),
     h(
       "details",
-      { class: "mm-panel mm-import" },
-      h("summary", {}, t("games.paste")),
-      h("p", { class: "mm-muted" }, t("games.paste_hint")),
-      pgnBox,
+      { class: "card mm-import" },
+      h("summary", { class: "card-header" }, t("games.paste")),
       h(
         "div",
-        { class: "mm-row" },
-        colorSel,
-        h("button", { class: "mm-btn primary", onclick: doImport }, t("games.import")),
+        { class: "card-body" },
+        h("p", { class: "text-body-secondary small" }, t("games.paste_hint")),
+        pgnBox,
+        h(
+          "div",
+          { class: "d-flex flex-wrap align-items-center gap-2" },
+          colorSel,
+          h("button", { type: "button", class: "btn btn-primary", onclick: doImport }, t("games.import")),
+        ),
+        importMsg,
       ),
-      importMsg,
     ),
   );
   renderControls();
 
   const el = h(
     "section",
-    { class: "mm-games-view mm-stack" },
-    h("div", { class: "mm-row mm-toolbar" }, h("h1", {}, t("games.title")), h("span", { class: "mm-spacer" }), tabs),
-    h("div", { class: "mm-row mm-filters" }, search, resultSel, sortSel),
+    { class: "mm-games-view d-flex flex-column gap-3" },
+    h(
+      "div",
+      { class: "d-flex flex-wrap align-items-center gap-2" },
+      h("h1", { class: "me-auto" }, t("games.title")),
+      tabs,
+    ),
+    h(
+      "div",
+      { class: "d-flex flex-wrap align-items-center gap-2 mm-filters" },
+      search,
+      resultSel,
+      sortSel,
+    ),
     onlineTools,
     list,
   );

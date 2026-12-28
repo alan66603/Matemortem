@@ -23,11 +23,11 @@ export function drillsView() {
   let timers = [];
   let chess = null;
 
-  const header = h("div", { class: "mm-row mm-toolbar" });
-  const filters = h("div", { class: "mm-row mm-filters" });
+  const header = h("div", { class: "d-flex flex-wrap align-items-baseline gap-2" });
+  const filters = h("div", { class: "d-flex flex-wrap gap-1 mm-filters" });
   const boardHolder = h("div", { class: "mm-drill-board" });
-  const side = h("div", { class: "mm-drill-side mm-panel" });
-  const empty = h("div", { class: "mm-panel mm-stack" });
+  const side = h("div", { class: "mm-drill-side card card-body d-flex flex-column align-items-start gap-2" });
+  const empty = h("div", { class: "card card-body d-flex flex-column gap-3" });
   const area = h(
     "div",
     { class: "mm-view-grid" },
@@ -45,15 +45,16 @@ export function drillsView() {
   async function loadSummary() {
     const s = await api.get("/api/drills/summary");
     clear(header).append(
-      h("h1", {}, t("drills.title")),
-      h("span", { class: "mm-spacer" }),
-      h("span", { class: "mm-muted" }, `${t("drills.due", { n: s.due })} · ${t("drills.total", { n: s.total })}`),
+      h("h1", { class: "me-auto" }, t("drills.title")),
+      h("small", { class: "text-body-secondary" }, `${t("drills.due", { n: s.due })} · ${t("drills.total", { n: s.total })}`),
     );
     const chip = (cat, label, count) =>
       h(
         "button",
         {
-          class: `mm-filter ${cat ? `cat-${cat}` : ""} ${filter === cat ? "active" : ""}`,
+          type: "button",
+          class: `btn mm-filter mm-filter-chip ${cat ? `cat-${cat} btn-outline-secondary` : filter === cat ? "btn-primary" : "btn-outline-primary"} ${filter === cat ? "active" : ""}`,
+          "aria-pressed": String(filter === cat),
           onclick: () => {
             filter = cat;
             skipped = [];
@@ -87,7 +88,7 @@ export function drillsView() {
       clear(empty).append(
         header,
         filters,
-        h("p", {}, s.total === 0 ? t("drills.empty") : filter ? t("drills.none_in_filter") : t("drills.done")),
+        h("p", { class: "mb-0" }, s.total === 0 ? t("drills.empty") : filter ? t("drills.none_in_filter") : t("drills.done")),
       );
       return;
     }
@@ -116,11 +117,11 @@ export function drillsView() {
     // The side to move in the drill position, not on the board right now.
     const color = drill.fen.split(" ")[1] === "w" ? t("common.white") : t("common.black");
     clear(side).append(
-      h("span", { class: `mm-chip cat-${drill.category}` }, t(`cat.${drill.category}`)),
-      h("p", { class: "mm-prompt" }, t("drills.your_move", { color }), " ", t(`drills.prompt.${drill.category}`)),
+      h("span", { class: `badge rounded-pill mm-chip cat-${drill.category}` }, t(`cat.${drill.category}`)),
+      h("p", { class: "mm-prompt mb-0" }, t("drills.your_move", { color }), " ", t(`drills.prompt.${drill.category}`)),
       h(
         "p",
-        { class: "mm-muted" },
+        { class: "text-body-secondary small mb-0" },
         t("drills.from", { white: ctx.white, black: ctx.black, move: ctx.move_number }),
         " · ",
         h("a", { href: `#/games/${ctx.game_id}` }, t("drills.open_game")),
@@ -131,11 +132,11 @@ export function drillsView() {
   }
 
   function buttons(...items) {
-    return h("div", { class: "mm-row" }, ...items);
+    return h("div", { class: "d-flex flex-wrap gap-2" }, ...items);
   }
 
   const btn = (label, onclick, primary = false) =>
-    h("button", { class: `mm-btn ${primary ? "primary" : ""}`, onclick }, label);
+    h("button", { type: "button", class: `btn ${primary ? "btn-primary" : "btn-outline-secondary"}`, onclick }, label);
 
   async function answer(mv) {
     if (busy) return;
@@ -144,7 +145,7 @@ export function drillsView() {
     busy = true;
     board.setPosition(chess.fen(), { lastMove: { from: played.from, to: played.to }, check: checkSquare(chess) });
     board.setMovable(null);
-    renderPrompt([h("p", { class: "mm-muted" }, t("drills.checking"))]);
+    renderPrompt([h("p", { class: "text-body-secondary mb-0" }, t("drills.checking"))]);
     let res;
     try {
       res = await api.post(`/api/drills/${drill.id}/answer`, {
@@ -154,7 +155,7 @@ export function drillsView() {
     } catch (e) {
       busy = false;
       const msg = e.status === 503 ? t("drills.need_engine") : t("common.error", { msg: e.message });
-      renderPrompt([h("p", { class: "mm-error" }, msg), buttons(btn(t("drills.skip"), skip))]);
+      renderPrompt([h("p", { class: "text-danger mb-0" }, msg), buttons(btn(t("drills.skip"), skip))]);
       return;
     }
     const firstTry = attempt === 0;
@@ -170,10 +171,10 @@ export function drillsView() {
   function showCorrect(res, firstTry) {
     const others = res.solutions.filter((s) => s !== res.answer_san);
     renderPrompt([
-      h("p", { class: "mm-good" }, t("drills.correct"), " ", res.answer_san),
-      others.length ? h("p", { class: "mm-muted" }, t("drills.answer", { moves: others.join(", ") })) : null,
-      drill.context.played_san ? h("p", { class: "mm-muted" }, t("drills.played", { san: drill.context.played_san })) : null,
-      firstTry ? h("p", { class: "mm-muted" }, t("drills.next_due", { when: untilText(drill.due_at) })) : h("p", { class: "mm-muted" }, t("drills.retry_note")),
+      h("p", { class: "mm-good mb-0" }, t("drills.correct"), " ", res.answer_san),
+      others.length ? h("p", { class: "text-body-secondary mb-0" }, t("drills.answer", { moves: others.join(", ") })) : null,
+      drill.context.played_san ? h("p", { class: "text-body-secondary mb-0" }, t("drills.played", { san: drill.context.played_san })) : null,
+      firstTry ? h("p", { class: "text-body-secondary mb-0" }, t("drills.next_due", { when: untilText(drill.due_at) })) : h("p", { class: "text-body-secondary mb-0" }, t("drills.retry_note")),
       buttons(btn(t("drills.next"), () => afterDrill(), true)),
     ]);
     loadSummary();
@@ -192,8 +193,8 @@ export function drillsView() {
       );
     });
     renderPrompt([
-      h("p", { class: "mm-bad" }, t("drills.wrong")),
-      h("p", { class: "mm-line" }, res.refutation.length ? res.refutation.join(" ") : "—"),
+      h("p", { class: "mm-bad mb-0" }, t("drills.wrong")),
+      h("p", { class: "mm-line mb-0" }, res.refutation.length ? res.refutation.join(" ") : "—"),
       buttons(
         btn(t("drills.retry"), () => setUp(), true),
         btn(t("drills.reveal"), () => reveal()),
@@ -217,8 +218,8 @@ export function drillsView() {
     }
     board.setArrows(arrows);
     renderPrompt([
-      h("p", {}, t("drills.answer", { moves: res.solutions.join(", ") || "—" })),
-      res.line.length > 1 ? h("p", { class: "mm-line" }, t("drills.line", { line: res.line.join(" ") })) : null,
+      h("p", { class: "mb-0" }, t("drills.answer", { moves: res.solutions.join(", ") || "—" })),
+      res.line.length > 1 ? h("p", { class: "mm-line mb-0" }, t("drills.line", { line: res.line.join(" ") })) : null,
       buttons(btn(t("drills.retry"), () => setUp(), true), btn(t("drills.next"), () => afterDrill())),
     ]);
     loadSummary();

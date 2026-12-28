@@ -6,7 +6,8 @@ import { Board } from "../board.js";
 import { clear, h } from "../dom.js";
 import { CATEGORY_GLYPH, t } from "../i18n.js";
 import { Chess, checkSquare, sanLine } from "../rules.js";
-import { confirmDelete, formatDate, isLocal, paintStar, playersLabel, starButton } from "./games.js";
+import { confirmDelete, formatDate, isLocal, outcomeBadge, paintStar, playersLabel, starButton } from "./games.js";
+import { toast } from "../ui.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -62,10 +63,10 @@ export function reviewView(gameId) {
   const evalBar = h("div", { class: "mm-evalbar" }, h("div", { class: "fill" }), h("span", { class: "label" }));
   const graph = h("div", { class: "mm-graph" });
   const moveList = h("div", { class: "mm-movelist" });
-  const info = h("div", { class: "mm-info mm-panel" });
+  const info = h("div", { class: "mm-info card card-body d-flex flex-column gap-2" });
   const notice = h("div", {});
-  const title = h("div", { class: "mm-review-title" });
-  const summary = h("div", { class: "mm-row mm-mistake-chips" });
+  const title = h("div", { class: "mm-review-title d-flex flex-column gap-1" });
+  const summary = h("div", { class: "d-flex flex-wrap gap-1 mm-mistake-chips" });
 
   // In a game against yourself both sides' mistakes count.
   const isMistake = (m) => m && m.category && (game.user_color === "both" || m.color === game.user_color);
@@ -189,29 +190,29 @@ export function reviewView(gameId) {
   function renderInfo(m, mistake) {
     clear(info);
     if (!m) {
-      info.append(h("p", { class: "mm-muted" }, t("review.start")));
+      info.append(h("p", { class: "text-body-secondary mb-0" }, t("review.start")));
       return;
     }
-    const head = h("div", { class: "mm-row" }, h("strong", {}, moveLabel(m)));
-    if (mistake) head.append(h("span", { class: `mm-chip cat-${m.category}` }, t(`cat.${m.category}`)));
+    const head = h("div", { class: "d-flex flex-wrap align-items-center gap-2" }, h("strong", {}, moveLabel(m)));
+    if (mistake) head.append(h("span", { class: `badge rounded-pill mm-chip cat-${m.category}` }, t(`cat.${m.category}`)));
     info.append(head);
     if (m.category === "missed_mate_in_1" && mistake) {
-      info.append(h("p", {}, t("review.mating", { moves: m.mating_moves.join(", ") })));
+      info.append(h("p", { class: "mb-0" }, t("review.mating", { moves: m.mating_moves.join(", ") })));
     }
     if (m.category === "allowed_mate_in_1" && mistake) {
-      info.append(h("p", {}, t("review.allowed", { moves: m.mating_moves.join(", ") })));
+      info.append(h("p", { class: "mb-0" }, t("review.allowed", { moves: m.mating_moves.join(", ") })));
     }
     if (m.before && m.after) {
       const own = m.color === "white" ? (e) => e.white_win : (e) => 100 - e.white_win;
       info.append(
         h(
           "p",
-          {},
+          { class: "mb-0" },
           `${t("review.eval")}: ${m.before.label} → ${m.after.label}`,
           h("br"),
           h(
             "span",
-            { class: "mm-muted" },
+            { class: "text-body-secondary" },
             t("review.win_drop", {
               before: own(m.before).toFixed(0),
               after: own(m.after).toFixed(0),
@@ -222,19 +223,24 @@ export function reviewView(gameId) {
     }
     if (m.best_pv.length) {
       info.append(
-        h("div", { class: "mm-line" }, h("span", { class: "mm-muted" }, `${t("review.best_line")}: `), numberedLine(m.fen_before, m.best_pv)),
+        h("div", { class: "mm-line" }, h("span", { class: "text-body-secondary" }, `${t("review.best_line")}: `), numberedLine(m.fen_before, m.best_pv)),
       );
     }
     if (m.reply_pv.length) {
       info.append(
-        h("div", { class: "mm-line" }, h("span", { class: "mm-muted" }, `${t("review.reply_line")}: `), numberedLine(pos.fens[idx], m.reply_pv)),
+        h("div", { class: "mm-line" }, h("span", { class: "text-body-secondary" }, `${t("review.reply_line")}: `), numberedLine(pos.fens[idx], m.reply_pv)),
       );
     }
     if (mistake) {
       info.append(
         h(
           "button",
-          { class: `mm-btn small ${hint ? "primary" : ""}`, onclick: () => go(idx, !hint) },
+          {
+            type: "button",
+            class: `btn btn-sm align-self-start ${hint ? "btn-primary" : "btn-outline-primary"}`,
+            "aria-pressed": String(hint),
+            onclick: () => go(idx, !hint),
+          },
           t("review.show_best"),
         ),
       );
@@ -299,23 +305,22 @@ export function reviewView(gameId) {
       }
     });
     clear(title).append(
-      h("a", { href: "#/games" }, t("review.back")),
+      h("a", { class: "back", href: "#/games" }, t("review.back")),
       h(
-        "h1",
-        { class: "mm-row" },
-        star,
-        playersLabel(game),
-        h("span", {}, game.result && game.result !== "*" ? game.result : t("games.result.unfinished")),
+        "div",
+        { class: "d-flex align-items-start gap-2" },
+        h("h1", { class: "flex-grow-1" }, star, playersLabel(game), outcomeBadge(game)),
         isLocal(game)
           ? h(
               "button",
               {
-                class: "mm-btn small mm-delete-game",
+                type: "button",
+                class: "btn btn-sm btn-outline-danger mm-delete-game flex-shrink-0",
                 onclick: async () => {
                   try {
                     if (await confirmDelete(game)) location.hash = "#/games";
                   } catch (err) {
-                    alert(err.message);
+                    toast(err.message, "danger");
                   }
                 },
               },
@@ -323,31 +328,30 @@ export function reviewView(gameId) {
             )
           : null,
       ),
-      h("span", { class: "mm-muted" }, [formatDate(game.played_at), game.time_class, game.engine && `${game.engine} d${game.depth}`].filter(Boolean).join(" · ")),
+      h("small", { class: "text-body-secondary" }, [formatDate(game.played_at), game.time_class, game.engine && `${game.engine} d${game.depth}`].filter(Boolean).join(" · ")),
     );
     clear(notice);
     if (game.status === "failed") {
       notice.append(
         h(
-          "p",
-          { class: "mm-error" },
+          "div",
+          { class: "alert alert-danger d-flex flex-wrap align-items-center gap-2 py-2 mb-0" },
           t("review.failed", { error: game.error || "" }),
-          " ",
-          h("button", { class: "mm-btn small", onclick: reanalyze }, t("review.reanalyze")),
+          h("button", { type: "button", class: "btn btn-sm btn-outline-danger", onclick: reanalyze }, t("review.reanalyze")),
         ),
       );
     } else if (game.status !== "done") {
-      notice.append(h("p", { class: "mm-muted" }, t("review.not_analyzed")));
+      notice.append(h("div", { class: "alert alert-secondary py-2 mb-0" }, t("review.not_analyzed")));
     }
     const mistakes = game.moves.filter(isMistake);
     clear(summary);
     if (game.status === "done" && !mistakes.length) {
-      summary.append(h("span", { class: "mm-muted" }, t("review.no_mistakes")));
+      summary.append(h("span", { class: "text-body-secondary" }, t("review.no_mistakes")));
     }
     const chip = (m) =>
       h(
         "button",
-        { class: `mm-chip cat-${m.category} clickable`, onclick: () => go(m.ply + 1, true) },
+        { type: "button", class: `badge rounded-pill mm-chip cat-${m.category}`, onclick: () => go(m.ply + 1, true) },
         `${moveLabel(m)} ${t(`cat.${m.category}`)}`,
       );
     if (game.user_color === "both" && game.status === "done") {
@@ -357,7 +361,7 @@ export function reviewView(gameId) {
         summary.append(
           h(
             "div",
-            { class: "mm-row mm-side-mistakes" },
+            { class: "d-flex flex-wrap align-items-center gap-1 mm-side-mistakes" },
             h("strong", {}, t(`review.side_mistakes.${color}`, { n: own.length })),
             ...own.map(chip),
           ),
@@ -388,7 +392,7 @@ export function reviewView(gameId) {
         pollTimer = setTimeout(load, 3000);
       }
     } catch (e) {
-      clear(el).append(h("p", { class: "mm-error" }, t("common.error", { msg: e.message })));
+      clear(el).append(h("div", { class: "alert alert-danger" }, t("common.error", { msg: e.message })));
     }
   }
 
@@ -421,16 +425,19 @@ export function reviewView(gameId) {
     }
   }
 
+  const press = (key) => () => onKey({ key, preventDefault() {}, target: document.body });
+  const ctl = (label, title, onclick) =>
+    h("button", { type: "button", class: "btn btn-outline-secondary", title, "aria-label": title, onclick }, label);
   const controls = h(
     "div",
-    { class: "mm-row mm-controls" },
-    h("button", { class: "mm-btn", title: t("review.first"), onclick: () => go(0) }, "|◀"),
-    h("button", { class: "mm-btn", title: t("review.prev"), onclick: () => go(idx - 1) }, "◀"),
-    h("button", { class: "mm-btn", title: t("review.next"), onclick: () => go(idx + 1) }, "▶"),
-    h("button", { class: "mm-btn", title: t("review.last"), onclick: () => go(pos.fens.length - 1) }, "▶|"),
-    h("button", { class: "mm-btn", title: t("review.prev_mistake"), onclick: () => onKey({ key: "ArrowUp", preventDefault() {}, target: document.body }) }, t("review.prev_mistake")),
-    h("button", { class: "mm-btn", title: t("review.next_mistake"), onclick: () => onKey({ key: "ArrowDown", preventDefault() {}, target: document.body }) }, t("review.next_mistake")),
-    h("button", { class: "mm-btn", title: t("review.flip"), onclick: () => onKey({ key: "f", preventDefault() {}, target: document.body }) }, "⇅"),
+    { class: "btn-group mm-controls", role: "group", "aria-label": t("review.controls") },
+    ctl("|◀", t("review.first"), () => go(0)),
+    ctl("◀", t("review.prev"), () => go(idx - 1)),
+    ctl("▶", t("review.next"), () => go(idx + 1)),
+    ctl("▶|", t("review.last"), () => go(pos.fens.length - 1)),
+    ctl(t("review.prev_mistake"), t("review.prev_mistake"), press("ArrowUp")),
+    ctl(t("review.next_mistake"), t("review.next_mistake"), press("ArrowDown")),
+    ctl("⇅", t("review.flip"), press("f")),
   );
 
   const el = h(
@@ -449,7 +456,7 @@ export function reviewView(gameId) {
         graph,
         info,
         moveList,
-        h("small", { class: "mm-muted" }, t("review.keys")),
+        h("small", { class: "text-body-secondary" }, t("review.keys")),
       ),
     ),
   );

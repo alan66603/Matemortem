@@ -9,6 +9,7 @@ import { settingsView } from "./views/settings.js";
 import { drillsView } from "./views/drills.js";
 import { freeView } from "./views/free.js";
 import { appState, publishStatus } from "./state.js";
+import { toast } from "./ui.js";
 
 const ROUTES = [
   [/^#\/games\/(\d+)$/, (m) => reviewView(Number(m[1]))],
@@ -72,14 +73,7 @@ function syncIcon() {
   return svg;
 }
 
-// A short note in the status line, e.g. the result of a fetch.
-let note = null; // { text, error, until }
 let fetchWasRunning = false;
-
-function showNote(text, error = false, ms = 8000) {
-  note = { text, error, until: Date.now() + ms };
-  renderHeader();
-}
 
 async function startFetch() {
   try {
@@ -90,11 +84,11 @@ async function startFetch() {
   } catch (e) {
     if (e.status === 400) {
       location.hash = "#/settings";
-      showNote(t("games.need_username"), true);
+      toast(t("games.need_username"), "danger");
     } else if (e.status === 409) {
       renderHeader(); // already running
     } else {
-      showNote(e.message, true);
+      toast(e.message, "danger");
     }
   }
 }
@@ -102,24 +96,51 @@ async function startFetch() {
 function watchFetch(status) {
   const f = status.fetch;
   if (fetchWasRunning && !f.running) {
-    if (f.error) showNote(f.error, true);
-    else if (f.report) showNote(t("games.fetch_done", { added: f.report.added, dupes: f.report.duplicates }));
+    if (f.error) toast(f.error, "danger");
+    else if (f.report) toast(t("games.fetch_done", { added: f.report.added, dupes: f.report.duplicates }), "success");
   }
   fetchWasRunning = f.running;
 }
 
 let current = null; // { el, destroy? }
-const header = h("header", { class: "mm-header" });
 const main = h("main", { class: "mm-main" });
-document.getElementById("app").replaceChildren(header, main);
 
 // Built once and updated in place: re-creating the icons every poll would
 // restart their animations.
-const nav = h("nav", { class: "mm-nav" });
-const statusSlot = h("span", { class: "mm-status", id: "mm-status" });
-const fetchBtn = h("button", { class: "mm-icon-btn mm-fetch", onclick: startFetch }, syncIcon());
+const nav = h("ul", { class: "navbar-nav gap-1" });
+const statusSlot = h("span", { class: "mm-status ms-md-auto", id: "mm-status" });
+const fetchBtn = h("button", { type: "button", class: "mm-icon-btn mm-fetch", onclick: startFetch }, syncIcon());
 const gearLink = h("a", { href: "#/settings", class: "mm-icon-btn mm-gear" }, gearIcon());
-header.append(h("span", { class: "mm-brand" }, "Matemortem"), nav, statusSlot, fetchBtn, gearLink);
+const collapse = h("div", { class: "collapse navbar-collapse order-md-2 gap-3", id: "mm-nav" }, nav, statusSlot);
+const toggler = h(
+  "button",
+  {
+    type: "button",
+    class: "navbar-toggler ms-1",
+    "data-bs-toggle": "collapse",
+    "data-bs-target": "#mm-nav",
+    "aria-controls": "mm-nav",
+    "aria-expanded": "false",
+  },
+  h("span", { class: "navbar-toggler-icon" }),
+);
+const header = h(
+  "nav",
+  { class: "navbar navbar-expand-md mm-navbar sticky-top" },
+  h(
+    "div",
+    { class: "container-fluid" },
+    h("a", { class: "navbar-brand", href: "#/games" }, "Matemortem"),
+    h("div", { class: "d-flex align-items-center gap-1 order-md-3" }, fetchBtn, gearLink, toggler),
+    collapse,
+  ),
+);
+document.getElementById("app").replaceChildren(header, main);
+
+// On a narrow screen, choosing a page closes the menu.
+function closeMenu() {
+  if (collapse.classList.contains("show")) window.bootstrap.Collapse.getOrCreateInstance(collapse).hide();
+}
 
 function renderHeader() {
   const hash = location.hash || "#/games";
@@ -128,13 +149,23 @@ function renderHeader() {
   clear(nav).append(
     ...NAV.map(([href, key]) =>
       h(
-        "a",
-        { href, class: hash.startsWith(href) ? "active" : "" },
-        t(key),
-        key === "nav.drills" && due > 0 ? h("span", { class: "count" }, due) : null,
+        "li",
+        { class: "nav-item" },
+        h(
+          "a",
+          {
+            href,
+            class: `nav-link ${hash.startsWith(href) ? "active" : ""}`,
+            "aria-current": hash.startsWith(href) ? "page" : null,
+            onclick: closeMenu,
+          },
+          t(key),
+          key === "nav.drills" && due > 0 ? h("span", { class: "badge rounded-pill text-bg-danger" }, due) : null,
+        ),
       ),
     ),
   );
+  toggler.setAttribute("aria-label", t("nav.menu"));
   updateStatusLine();
   fetchBtn.classList.toggle("busy", fetching);
   fetchBtn.disabled = fetching;
@@ -146,11 +177,9 @@ function renderHeader() {
 }
 
 function updateStatusLine() {
-  if (note && Date.now() > note.until) note = null;
-  const text = note ? note.text : statusText();
+  const text = statusText();
   statusSlot.textContent = text;
   statusSlot.title = text;
-  statusSlot.classList.toggle("mm-error", Boolean(note?.error));
 }
 
 function statusText() {

@@ -101,8 +101,8 @@ export function freeView() {
   if (saved) ({ chess, startFen, mode, userColor, uid } = saved);
 
   const boardHolder = h("div", { class: "mm-free-board" });
-  const side = h("div", { class: "mm-free-side mm-panel mm-stack" });
-  const tabs = h("div", { class: "mm-row mm-tabs" });
+  const side = h("div", { class: "mm-free-side card card-body d-flex flex-column gap-3" });
+  const tabs = h("div", { class: "btn-group mm-tabs", role: "group" });
   const board = new Board(boardHolder, { onMove: (mv) => userMove(mv) });
   if (saved) board.setOrientation(saved.orientation);
 
@@ -156,7 +156,7 @@ export function freeView() {
     } catch (e) {
       thinking = false;
       refreshBoard(lastMoveOf(chess));
-      side.prepend(h("p", { class: "mm-error" }, e.status === 503 ? t("drills.need_engine") : e.message));
+      side.prepend(h("div", { class: "alert alert-danger py-2 mb-0" }, e.status === 503 ? t("drills.need_engine") : e.message));
     }
   }
 
@@ -201,7 +201,7 @@ export function freeView() {
       board.setArrows(best ? [{ from: best.from, to: best.to, kind: "best" }] : []);
       clear(out).append(t("free.eval", { eval: r.eval, pv: r.pv.join(" ") || "—" }));
     } catch (e) {
-      clear(out).append(h("span", { class: "mm-error" }, e.status === 503 ? t("drills.need_engine") : e.message));
+      clear(out).append(h("span", { class: "text-danger" }, e.status === 503 ? t("drills.need_engine") : e.message));
     }
   }
 
@@ -218,7 +218,7 @@ export function freeView() {
       location.hash = `#/games/${r.id}`;
     } catch (e) {
       button.disabled = false;
-      clear(out).append(h("span", { class: "mm-error" }, e.message));
+      clear(out).append(h("span", { class: "text-danger" }, e.message));
     }
   }
 
@@ -238,29 +238,40 @@ export function freeView() {
 
   function renderTabs() {
     const tab = (key) =>
-      h("button", { class: `mm-btn ${mode === key ? "primary" : ""}`, onclick: () => setMode(key) }, t(`free.mode.${key}`));
+      h(
+        "button",
+        {
+          type: "button",
+          class: `btn ${mode === key ? "btn-primary" : "btn-outline-primary"}`,
+          "aria-pressed": String(mode === key),
+          onclick: () => setMode(key),
+        },
+        t(`free.mode.${key}`),
+      );
     clear(tabs).append(tab("analysis"), tab("engine"), tab("setup"));
   }
 
   function fenRow() {
-    const input = h("input", { class: "mm-fen", value: chess.fen(), spellcheck: "false" });
-    const msg = h("span", { class: "mm-muted" });
+    const input = h("input", { id: "mm-fen", class: "form-control form-control-sm mm-fen", value: chess.fen(), spellcheck: "false" });
+    const msg = h("span", { class: "text-body-secondary small" });
     return h(
       "div",
-      { class: "mm-stack" },
-      h("label", { class: "mm-field" }, h("span", {}, t("free.fen")), input),
+      { class: "d-flex flex-column gap-2" },
+      h("label", { class: "form-label small text-body-secondary mb-0", for: "mm-fen" }, t("free.fen")),
+      input,
       h(
         "div",
-        { class: "mm-row" },
+        { class: "d-flex flex-wrap align-items-center gap-2" },
         h(
           "button",
           {
-            class: "mm-btn small",
+            type: "button",
+            class: "btn btn-sm btn-outline-secondary",
             onclick: () => {
               const fen = input.value.trim();
               const problem = positionProblem(fen);
               if (problem) {
-                msg.className = "mm-error";
+                msg.className = "text-danger small";
                 msg.textContent = t("free.bad_fen");
                 return;
               }
@@ -272,10 +283,11 @@ export function freeView() {
         h(
           "button",
           {
-            class: "mm-btn small",
+            type: "button",
+            class: "btn btn-sm btn-outline-secondary",
             onclick: async () => {
               await navigator.clipboard?.writeText(chess.fen());
-              msg.className = "mm-muted";
+              msg.className = "text-body-secondary small";
               msg.textContent = t("free.copied");
             },
           },
@@ -290,14 +302,15 @@ export function freeView() {
     const button = h(
       "button",
       {
-        class: "mm-btn primary mm-export",
+        type: "button",
+        class: "btn btn-primary mm-export",
         disabled: !chess.history().length || thinking,
         onclick: () => sendForAnalysis(button, out),
       },
       t("free.export"),
     );
     const hint = mode === "engine" ? t("free.export_hint_engine") : t("free.export_hint_self");
-    return h("div", { class: "mm-row" }, button, h("small", { class: "mm-muted" }, hint));
+    return h("div", { class: "d-flex flex-wrap align-items-center gap-2" }, button, h("small", { class: "text-body-secondary" }, hint));
   }
 
   function renderSide() {
@@ -305,12 +318,14 @@ export function freeView() {
       renderSetupSide();
       return;
     }
-    const analysisOut = h("p", { class: "mm-muted mm-line" });
-    const items = [h("p", { class: "mm-prompt" }, status())];
+    const analysisOut = h("p", { class: "text-body-secondary mm-line mb-0" });
+    const items = [h("p", { class: "mm-prompt mb-0" }, status())];
     if (mode === "engine") {
       const colorSel = h(
         "select",
         {
+          id: "mm-play-as",
+          class: "form-select form-select-sm w-auto",
           onchange: (e) => {
             userColor = e.target.value;
             board.setOrientation(userColor === "w" ? "white" : "black");
@@ -322,6 +337,8 @@ export function freeView() {
       );
       const levelInput = h("input", {
         type: "range",
+        id: "mm-level",
+        class: "form-range flex-grow-1",
         min: 1,
         max: 8,
         value: level,
@@ -333,20 +350,24 @@ export function freeView() {
       });
       const levelValue = h("strong", {}, level);
       items.push(
-        h("label", { class: "mm-row" }, t("free.play_as"), colorSel),
-        h("label", { class: "mm-row" }, t("free.level"), levelInput, levelValue),
-        h("small", { class: "mm-muted" }, t("free.level_hint")),
+        h("div", { class: "d-flex align-items-center gap-2" }, h("label", { for: "mm-play-as" }, t("free.play_as")), colorSel),
+        h("div", { class: "d-flex align-items-center gap-2" }, h("label", { for: "mm-level" }, t("free.level")), levelInput, levelValue),
+        h("small", { class: "text-body-secondary" }, t("free.level_hint")),
       );
     }
     items.push(
       h(
         "div",
-        { class: "mm-row" },
-        h("button", { class: "mm-btn", onclick: () => newGame() }, t("free.new_game")),
-        h("button", { class: "mm-btn", onclick: undo, disabled: !chess.history().length }, t("free.undo")),
-        h("button", { class: "mm-btn", onclick: () => { board.flip(); save(); } }, t("free.flip")),
+        { class: "d-flex flex-wrap gap-2" },
+        h(
+          "div",
+          { class: "btn-group", role: "group" },
+          h("button", { type: "button", class: "btn btn-outline-secondary", onclick: () => newGame() }, t("free.new_game")),
+          h("button", { type: "button", class: "btn btn-outline-secondary", onclick: undo, disabled: !chess.history().length }, t("free.undo")),
+          h("button", { type: "button", class: "btn btn-outline-secondary", onclick: () => { board.flip(); save(); } }, t("free.flip")),
+        ),
         mode === "analysis"
-          ? h("button", { class: "mm-btn", onclick: () => analyze(analysisOut) }, t("free.analyze"))
+          ? h("button", { type: "button", class: "btn btn-outline-primary", onclick: () => analyze(analysisOut) }, t("free.analyze"))
           : null,
       ),
       analysisOut,
@@ -362,6 +383,7 @@ export function freeView() {
   function renderSetupSide() {
     const tool = (code) =>
       h("button", {
+        type: "button",
         class: `mm-tool ${setupTool === code ? "active" : ""}`,
         style: `background-image:url("/static/pieces/cburnett/${code}.svg")`,
         "aria-label": code,
@@ -370,28 +392,29 @@ export function freeView() {
           renderSetupSide();
         },
       });
-    const msg = h("p", { class: "mm-error" });
+    const msg = h("p", { class: "text-danger mb-0" });
     const turnSel = h(
       "select",
-      { onchange: (e) => (setupTurn = e.target.value) },
+      { id: "mm-setup-turn", class: "form-select form-select-sm w-auto", onchange: (e) => (setupTurn = e.target.value) },
       h("option", { value: "w", selected: setupTurn === "w" }, t("common.white")),
       h("option", { value: "b", selected: setupTurn === "b" }, t("common.black")),
     );
     clear(side).append(
-      h("p", { class: "mm-muted" }, t("free.setup_hint")),
-      h("div", { class: "mm-palette" }, ...["w", "b"].map((c) => h("div", { class: "mm-row" }, PIECES.map((p) => tool(c + p))))),
+      h("p", { class: "text-body-secondary mb-0" }, t("free.setup_hint")),
+      h("div", { class: "mm-palette" }, ...["w", "b"].map((c) => h("div", { class: "d-flex flex-wrap gap-1" }, PIECES.map((p) => tool(c + p))))),
       h(
         "div",
-        { class: "mm-row" },
-        h("button", { class: `mm-btn small ${setupTool === null ? "primary" : ""}`, onclick: () => { setupTool = null; renderSetupSide(); } }, t("free.eraser")),
-        h("button", { class: "mm-btn small", onclick: () => { setupPieces = new Map(); drawSetup(); } }, t("free.clear")),
-        h("button", { class: "mm-btn small", onclick: () => { setupPieces = parseFenPieces(new Chess().fen()); drawSetup(); } }, t("free.start_pos")),
+        { class: "btn-group btn-group-sm align-self-start", role: "group" },
+        h("button", { type: "button", class: `btn ${setupTool === null ? "btn-primary" : "btn-outline-secondary"}`, onclick: () => { setupTool = null; renderSetupSide(); } }, t("free.eraser")),
+        h("button", { type: "button", class: "btn btn-outline-secondary", onclick: () => { setupPieces = new Map(); drawSetup(); } }, t("free.clear")),
+        h("button", { type: "button", class: "btn btn-outline-secondary", onclick: () => { setupPieces = parseFenPieces(new Chess().fen()); drawSetup(); } }, t("free.start_pos")),
       ),
-      h("label", { class: "mm-row" }, t("free.to_move"), turnSel),
+      h("div", { class: "d-flex align-items-center gap-2" }, h("label", { for: "mm-setup-turn" }, t("free.to_move")), turnSel),
       h(
         "button",
         {
-          class: "mm-btn primary",
+          type: "button",
+          class: "btn btn-primary align-self-start",
           onclick: () => {
             const fen = piecesToFen(setupPieces, setupTurn);
             const problem = positionProblem(fen);

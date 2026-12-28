@@ -70,13 +70,14 @@ uv run matemortem serve          # opens http://127.0.0.1:8631/ in your browser
 If port 8631 is taken, use `serve --port 9000`, or make it permanent with
 `matemortem config set port 9000`.
 
-The GUI comes in Traditional Chinese and English; switch the language in
-Settings. It runs only on your machine: the server listens on 127.0.0.1,
+The GUI comes in Traditional Chinese and English, in light and dark themes
+(following the system by default); change either in Settings, behind the
+gear at the top right. It runs only on your machine: the server listens on 127.0.0.1,
 refuses requests from other sites, and analyzes queued games in the
 background while it runs.
 
-- **Games**: the games list (see below) and the review of each game: move list, evaluation bar and graph, mistake markers, and
-  for each mistake the move played and the best move as arrows. Use ← and
+- **Games**: the games list (see below) and the review of each game: move
+  list, evaluation bar and graph, mistake markers, and for each mistake the move played and the best move as arrows. Use ← and
   → to step through moves, ↑ and ↓ to jump between mistakes, B to show the
   best move, and F to flip the board.
 - **Drills**: every mistake of yours becomes a puzzle. Drag a piece to
@@ -191,3 +192,5 @@ are both GPL licensed. The GUI includes these third-party files:
   (`src/matemortem/web/static/vendor/chess.js.LICENSE`)
 - the cburnett piece set by Colin M.L. Burnett, GPLv2+
   (`src/matemortem/web/static/pieces/cburnett/NOTICE.md`)
+- Bootstrap 5.3.9 by the Bootstrap Authors, MIT
+  (`src/matemortem/web/static/vendor/bootstrap/LICENSE`)

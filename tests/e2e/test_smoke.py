@@ -205,8 +205,8 @@ def test_delete_a_local_game(server, page):
     page.locator(".mm-export").click()
     page.wait_for_selector(".mm-delete-game")
     game_id = page.evaluate("location.hash").rsplit("/", 1)[-1]
-    page.once("dialog", lambda d: d.accept())
     page.locator(".mm-delete-game").click()
+    page.locator(".modal.show .mm-confirm-ok").click()  # the confirmation dialog
     page.wait_for_url("**#/games")
     page.locator(".mm-tabs button").nth(1).click()
     page.wait_for_timeout(500)
@@ -216,3 +216,18 @@ def test_delete_a_local_game(server, page):
     page.locator(".mm-tabs button").nth(0).click()
     page.wait_for_timeout(500)
     assert page.locator(".mm-delete").count() == 0
+
+
+def test_theme_follows_the_system_and_the_setting(server, page):
+    page.emulate_media(color_scheme="dark")
+    page.goto(server + "#/settings")
+    page.wait_for_selector("#set-theme")
+    theme = "document.documentElement.dataset.bsTheme"
+    assert page.evaluate(theme) == "dark"
+    page.locator("#set-theme").select_option("light")
+    assert page.evaluate(theme) == "light"
+    page.reload()
+    page.wait_for_selector("#set-theme")
+    assert page.evaluate(theme) == "light"  # kept, and set before the page draws
+    page.locator("#set-theme").select_option("auto")
+    assert page.evaluate(theme) == "dark"
