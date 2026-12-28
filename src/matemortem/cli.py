@@ -29,7 +29,7 @@ from matemortem.engine import Evaluation, StockfishNotFoundError, open_engine
 from matemortem.fetcher import fetch_games
 from matemortem.importer import parse_pgn_text
 from matemortem.models import Category
-from matemortem.worker import run_worker
+from matemortem.worker import WorkerBusyError, WorkerLock, run_worker
 
 LABELS = {
     Category.MISSED_MATE_IN_1: "missed mate in 1",
@@ -309,6 +309,14 @@ def cmd_worker(args: argparse.Namespace) -> int:
         if missing:
             raise SystemExit(f"error: no game with id {', '.join(map(str, missing))}")
         db.requeue(conn, args.reanalyze)
+    lock = WorkerLock(args.db)
+    try:
+        lock.acquire()
+    except WorkerBusyError:
+        raise SystemExit(
+            "error: another worker is already analyzing this database "
+            "(maybe `matemortem serve` is running)"
+        ) from None
     engine = _open_engine_or_explain(args, db.get_setting(conn, "stockfish"))
     limit = chess.engine.Limit(depth=args.depth)
 
@@ -330,6 +338,7 @@ def cmd_worker(args: argparse.Namespace) -> int:
     finally:
         if engine is not None:
             engine.quit()
+        lock.release()
     for game_id, error in report.failed.items():
         print(f"#{game_id} failed: {error}", file=sys.stderr)
     print(f"{len(report.done)} analyzed, {len(report.failed)} failed")

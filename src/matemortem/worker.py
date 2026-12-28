@@ -13,6 +13,7 @@ import sqlite3
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import chess.engine
 import chess.pgn
@@ -31,6 +32,66 @@ class WorkerReport:
 
 class Stopped(Exception):
     pass
+
+
+class WorkerBusyError(RuntimeError):
+    """Another worker (CLI or GUI) is already analyzing this database."""
+
+
+class WorkerLock:
+    """An OS file lock next to the database: one worker per database.
+
+    The lock is released by the OS if the process dies, so a crash never
+    leaves it stuck. While it is held, games marked running really are
+    being analyzed, so only the holder may reset them.
+    """
+
+    def __init__(self, db_path: str | os.PathLike[str] | None) -> None:
+        base = Path(db_path) if db_path is not None else db.default_path()
+        self.path = base.with_name(base.name + ".worker.lock")
+        self._file = None
+
+    def acquire(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        f = open(self.path, "a+b")  # noqa: SIM115 - held until release()
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            f.close()
+            raise WorkerBusyError("another Matemortem worker is analyzing this database") from None
+        self._file = f
+
+    def release(self) -> None:
+        if self._file is None:
+            return
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                self._file.seek(0)
+                msvcrt.locking(self._file.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
+        finally:
+            self._file.close()
+            self._file = None
+
+    def __enter__(self) -> WorkerLock:
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.release()
 
 
 def engine_name(engine: chess.engine.SimpleEngine | None) -> str | None:
@@ -178,7 +239,9 @@ class BackgroundWorker:
     def _run(self) -> None:
         conn = db.connect(self._db_path)
         engine = None
+        lock = WorkerLock(self._db_path)
         try:
+            lock.acquire()
             if self._use_engine:
                 engine = open_engine(self.stockfish)
                 self.engine_name = engine_name(engine)
@@ -210,4 +273,5 @@ class BackgroundWorker:
             self.progress = None
             if engine is not None:
                 engine.quit()
+            lock.release()
             conn.close()

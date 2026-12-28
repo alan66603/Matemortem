@@ -56,6 +56,7 @@ function statusText() {
   const s = appState.status;
   if (!s) return "";
   if (s.fetch.running) return t("status.fetching", { user: s.fetch.username });
+  if (s.worker.error?.includes("another Matemortem worker")) return t("status.busy");
   if (s.worker.error) return t("status.no_engine");
   const p = s.worker.progress;
   const queued = s.queue.pending;

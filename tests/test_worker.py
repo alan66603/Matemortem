@@ -119,3 +119,28 @@ def test_background_worker_restarts_for_new_games(tmp_path):
     worker.join(timeout=30)
     assert worker.report.done == [gid]
     assert worker.progress is None and not worker.running
+
+
+def test_only_one_worker_per_database(tmp_path):
+    from matemortem.worker import WorkerBusyError, WorkerLock
+
+    path = tmp_path / "lock.db"
+    with WorkerLock(path):
+        with pytest.raises(WorkerBusyError):
+            WorkerLock(path).acquire()
+        worker = BackgroundWorker(path, use_engine=False)
+        worker.start()
+        worker.join(timeout=30)
+        assert isinstance(worker.error, WorkerBusyError)
+    # Released: a new worker can run.
+    with WorkerLock(path):
+        pass
+
+
+def test_cli_worker_refuses_while_locked(tmp_path):
+    from matemortem.cli import main
+    from matemortem.worker import WorkerLock
+
+    path = tmp_path / "lock.db"
+    with WorkerLock(path), pytest.raises(SystemExit, match="another worker"):
+        main(["--db", str(path), "worker", "--no-engine"])
