@@ -52,9 +52,9 @@ export function gamesView() {
       return h(
         "tr",
         { class: `status-${g.status}`, onclick: () => (location.hash = `#/games/${g.id}`) },
-        h("td", {}, formatDate(g.played_at)),
+        h("td", { class: "col-optional" }, formatDate(g.played_at)),
         h("td", {}, you(g.white, "white"), " – ", you(g.black, "black")),
-        h("td", {}, g.result || ""),
+        h("td", { class: "col-optional" }, g.result || ""),
         h("td", {}, h("span", { class: `mm-state ${g.status}` }, t(`games.status.${g.status}`))),
         h("td", { class: "num" }, g.status === "done" ? String(g.mistakes) : ""),
       );
@@ -70,7 +70,7 @@ export function gamesView() {
             "tr",
             {},
             ["date", "players", "result", "status", "mistakes"].map((c) =>
-              h("th", {}, t(`games.col.${c}`)),
+              h("th", { class: c === "date" || c === "result" ? "col-optional" : null }, t(`games.col.${c}`)),
             ),
           ),
         ),

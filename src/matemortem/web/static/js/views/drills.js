@@ -27,8 +27,13 @@ export function drillsView() {
   const filters = h("div", { class: "mm-row mm-filters" });
   const boardHolder = h("div", { class: "mm-drill-board" });
   const side = h("div", { class: "mm-drill-side mm-panel" });
-  const empty = h("div", { class: "mm-panel" });
-  const area = h("div", { class: "mm-drill-grid" }, boardHolder, side);
+  const empty = h("div", { class: "mm-panel mm-stack" });
+  const area = h(
+    "div",
+    { class: "mm-view-grid" },
+    h("div", { class: "mm-view-left" }, boardHolder),
+    h("div", { class: "mm-view-right" }, header, filters, side),
+  );
 
   const board = new Board(boardHolder, { onMove: (mv) => answer(mv) });
 
@@ -80,12 +85,16 @@ export function drillsView() {
       area.hidden = true;
       empty.hidden = false;
       clear(empty).append(
+        header,
+        filters,
         h("p", {}, s.total === 0 ? t("drills.empty") : filter ? t("drills.none_in_filter") : t("drills.done")),
       );
       return;
     }
     area.hidden = false;
     empty.hidden = true;
+    // Move the header back into the drill layout if the empty view had it.
+    area.querySelector(".mm-view-right").prepend(header, filters);
     setUp();
   }
 
@@ -226,7 +235,7 @@ export function drillsView() {
     next();
   }
 
-  const el = h("section", { class: "mm-drills mm-stack" }, header, filters, area, empty);
+  const el = h("section", { class: "mm-drills mm-view" }, area, empty);
   loadSummary().then(next);
   return {
     el,

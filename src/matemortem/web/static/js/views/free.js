@@ -373,9 +373,13 @@ export function freeView() {
   refreshBoard();
   const el = h(
     "section",
-    { class: "mm-free mm-stack" },
-    h("div", { class: "mm-row" }, h("h1", {}, t("free.title")), h("span", { class: "mm-spacer" }), tabs),
-    h("div", { class: "mm-drill-grid" }, boardHolder, side),
+    { class: "mm-free mm-view" },
+    h(
+      "div",
+      { class: "mm-view-grid" },
+      h("div", { class: "mm-view-left" }, boardHolder),
+      h("div", { class: "mm-view-right" }, h("h1", {}, t("free.title")), tabs, side),
+    ),
   );
   return {
     el,

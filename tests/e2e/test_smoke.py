@@ -81,7 +81,9 @@ def _drag(page, holder, a, b, flipped=False):
 
 
 def test_import_review_and_drill(server, page):
-    page.goto(server + "#/settings")
+    page.goto(server + "#/games")
+    page.locator(".mm-gear").click()
+    page.wait_for_selector("#set-language")
     page.locator("#set-language").select_option("en")
     page.get_by_role("button", name="儲存").click()
     page.wait_for_selector("text=Settings")
@@ -124,3 +126,22 @@ def test_free_board_moves_and_setup(server, page):
     assert page.locator(".mm-moves-text").inner_text() == "1. e4 e5"
     page.get_by_role("button", name="Take back").click()
     assert page.locator(".mm-moves-text").inner_text() == "1. e4"
+
+
+def test_board_follows_the_window_size(server, page):
+    page.goto(server + "#/free")
+    page.wait_for_selector(".mm-free-board .mm-piece")
+    sizes = []
+    for width, height in [(1600, 1000), (1100, 700), (420, 800)]:
+        page.set_viewport_size({"width": width, "height": height})
+        page.wait_for_timeout(100)
+        box = page.locator(".mm-board").bounding_box()
+        assert box["y"] + box["height"] <= height, (width, height, box)
+        assert box["x"] + box["width"] <= width, (width, height, box)
+        no_hscroll = page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert no_hscroll, (width, height)
+        sizes.append(box["width"])
+    assert sizes[0] > sizes[1] > sizes[2]
+    # Moves still land on the right squares after resizing.
+    _drag(page, ".mm-free-board", "g1", "f3")
+    assert page.locator(".mm-moves-text").inner_text() == "1. Nf3"

@@ -144,7 +144,9 @@ export function reviewView(gameId) {
     const white = ev ? ev.white_win : 50;
     evalBar.classList.toggle("flipped", orientation === "black");
     fill.style.height = `${white}%`;
-    label.textContent = ev ? ev.label : "";
+    // Drop the "+" to fit the narrow bar; the label's end shows who is ahead.
+    label.textContent = ev ? ev.label.replace(/^\+/, "").replace(" (mate)", "") : "";
+    label.className = `label ${white >= 50 ? "white" : "black"}`;
     evalBar.title = ev ? `${t("review.eval")}: ${ev.label}` : "";
   }
 
@@ -389,15 +391,22 @@ export function reviewView(gameId) {
 
   const el = h(
     "section",
-    { class: "mm-review" },
-    title,
-    notice,
-    summary,
+    { class: "mm-review mm-view" },
     h(
       "div",
-      { class: "mm-review-grid" },
-      h("div", { class: "mm-review-left" }, h("div", { class: "mm-board-row" }, evalBar, boardHolder), controls, graph),
-      h("div", { class: "mm-review-right" }, info, moveList, h("small", { class: "mm-muted" }, t("review.keys"))),
+      { class: "mm-view-grid" },
+      h("div", { class: "mm-view-left" }, h("div", { class: "mm-board-row" }, evalBar, boardHolder), controls),
+      h(
+        "div",
+        { class: "mm-view-right mm-review-right" },
+        title,
+        notice,
+        summary,
+        graph,
+        info,
+        moveList,
+        h("small", { class: "mm-muted" }, t("review.keys")),
+      ),
     ),
   );
 

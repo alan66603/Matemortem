@@ -22,8 +22,27 @@ const NAV = [
   ["#/games", "nav.games"],
   ["#/drills", "nav.drills"],
   ["#/free", "nav.free"],
-  ["#/settings", "nav.settings"],
 ];
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+// Gear outline: a ring with eight teeth, drawn here so no icon font is needed.
+function gearIcon() {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(SVG_NS, "path");
+  const teeth = [];
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i * Math.PI) / 4;
+    const at = (r, da) => `${(12 + r * Math.cos(a + da)).toFixed(2)} ${(12 + r * Math.sin(a + da)).toFixed(2)}`;
+    teeth.push(`${i === 0 ? "M" : "L"}${at(7.6, -0.42)} L${at(10.6, -0.24)} L${at(10.6, 0.24)} L${at(7.6, 0.42)}`);
+  }
+  path.setAttribute("d", `${teeth.join(" ")} Z M15.2 12 A3.2 3.2 0 1 0 8.8 12 A3.2 3.2 0 1 0 15.2 12 Z`);
+  path.setAttribute("fill-rule", "evenodd");
+  svg.append(path);
+  return svg;
+}
 
 let current = null; // { el, destroy? }
 const header = h("header", { class: "mm-header" });
@@ -47,8 +66,17 @@ function renderHeader() {
         ),
       ),
     ),
-    h("span", { class: "mm-spacer" }),
-    h("span", { class: "mm-status", id: "mm-status" }, statusText()),
+    h("span", { class: "mm-status", id: "mm-status", title: statusText() }, statusText()),
+    h(
+      "a",
+      {
+        href: "#/settings",
+        class: `mm-gear ${hash.startsWith("#/settings") ? "active" : ""}`,
+        title: t("nav.settings"),
+        "aria-label": t("nav.settings"),
+      },
+      gearIcon(),
+    ),
   );
 }
 
