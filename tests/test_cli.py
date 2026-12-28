@@ -30,3 +30,13 @@ def test_missing_stockfish_suggests_no_engine(monkeypatch, capsys, tmp_path):
     monkeypatch.setenv("STOCKFISH_PATH", str(tmp_path / "missing"))
     assert main(["analyze", str(FIXTURES / "game3.pgn"), "--color", "white"]) == 2
     assert "--no-engine" in capsys.readouterr().err
+
+
+def test_missing_file_is_a_clean_error(tmp_path):
+    with pytest.raises(SystemExit, match="file not found"):
+        main(["analyze", str(tmp_path / "nope.pgn"), "--color", "white", "--no-engine"])
+
+
+def test_directory_is_a_clean_error(tmp_path):
+    with pytest.raises(SystemExit, match="could not read"):
+        main(["analyze", str(tmp_path), "--color", "white", "--no-engine"])

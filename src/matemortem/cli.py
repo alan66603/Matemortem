@@ -57,8 +57,13 @@ def _read_game(path: str) -> chess.pgn.Game:
     if path == "-":
         game = chess.pgn.read_game(sys.stdin)
     else:
-        with open(path, encoding="utf-8-sig") as f:
-            game = chess.pgn.read_game(f)
+        try:
+            with open(path, encoding="utf-8-sig") as f:
+                game = chess.pgn.read_game(f)
+        except FileNotFoundError:
+            raise SystemExit(f"error: file not found: {path}") from None
+        except (OSError, UnicodeDecodeError) as exc:
+            raise SystemExit(f"error: could not read {path}: {exc}") from None
     if game is None:
         raise SystemExit(f"error: no game found in {path}")
     if game.errors:
