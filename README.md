@@ -194,3 +194,5 @@ are both GPL licensed. The GUI includes these third-party files:
   (`src/matemortem/web/static/pieces/cburnett/NOTICE.md`)
 - Bootstrap 5.3.9 by the Bootstrap Authors, MIT
   (`src/matemortem/web/static/vendor/bootstrap/LICENSE`)
+- Bootstrap Icons 1.13.2 by the Bootstrap Authors, MIT
+  (`src/matemortem/web/static/vendor/bootstrap-icons/LICENSE`)

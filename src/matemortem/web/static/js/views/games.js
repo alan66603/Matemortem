@@ -1,7 +1,7 @@
 // Game list with Chess.com fetch and PGN paste.
 
 import { api } from "../api.js";
-import { clear, h } from "../dom.js";
+import { clear, h, icon } from "../dom.js";
 import { t } from "../i18n.js";
 import { onStatus } from "../state.js";
 import { confirmDialog, toast } from "../ui.js";
@@ -68,10 +68,11 @@ export function mistakesLabel(g) {
 }
 
 export function paintStar(button, on) {
-  button.textContent = on ? "★" : "☆";
+  button.replaceChildren(icon(on ? "star-fill" : "star"));
   button.classList.toggle("on", on);
   button.setAttribute("aria-pressed", String(on));
   button.title = t(on ? "games.unfavorite" : "games.favorite");
+  button.setAttribute("aria-label", button.title);
 }
 
 /** Ask, then delete a local game. Resolves true if it was deleted. */
@@ -88,7 +89,7 @@ export async function confirmDelete(g) {
 }
 
 export function starButton(on, onclick) {
-  const b = h("button", { class: "mm-star", onclick });
+  const b = h("button", { type: "button", class: "mm-star", onclick });
   paintStar(b, on);
   return b;
 }
@@ -160,6 +161,7 @@ export function gamesView() {
               "aria-current": filter.group === g ? "page" : null,
               onclick: () => setFilter({ group: g }),
             },
+            g === "favorites" ? icon("star-fill", "me-1") : null,
             t(`games.group.${g}`),
           ),
         ),
@@ -253,7 +255,7 @@ export function gamesView() {
                     }
                   },
                 },
-                "✕",
+                icon("trash3"),
               )
             : null,
         ),

@@ -327,6 +327,9 @@ button.mm-chip:hover { filter: brightness(1.1); }
   font-size: 1.2em; line-height: 1; color: var(--mm-muted);
 }
 .mm-star.on, .mm-star:hover { color: #d4a017; }
+.mm-star .bi, .mm-delete .bi { vertical-align: -0.1em; }
+.mm-tabs .bi-star-fill { color: #d4a017; }
+.mm-tabs .active .bi-star-fill { color: inherit; }
 .mm-delete { border: 0; background: none; cursor: pointer; color: var(--mm-muted); padding: 0 6px; }
 .mm-delete:hover { color: var(--bad); }
 .mm-pgn { font-family: var(--bs-font-monospace); font-size: 0.875em; }

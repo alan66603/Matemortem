@@ -3,7 +3,7 @@
 
 import { api } from "../api.js";
 import { Board } from "../board.js";
-import { clear, h } from "../dom.js";
+import { clear, h, icon } from "../dom.js";
 import { CATEGORY_GLYPH, t } from "../i18n.js";
 import { Chess, checkSquare, sanLine } from "../rules.js";
 import { confirmDelete, formatDate, isLocal, outcomeBadge, paintStar, playersLabel, starButton } from "./games.js";
@@ -324,6 +324,7 @@ export function reviewView(gameId) {
                   }
                 },
               },
+              icon("trash3", "me-1"),
               t("games.delete"),
             )
           : null,
@@ -431,13 +432,13 @@ export function reviewView(gameId) {
   const controls = h(
     "div",
     { class: "btn-group mm-controls", role: "group", "aria-label": t("review.controls") },
-    ctl("|◀", t("review.first"), () => go(0)),
-    ctl("◀", t("review.prev"), () => go(idx - 1)),
-    ctl("▶", t("review.next"), () => go(idx + 1)),
-    ctl("▶|", t("review.last"), () => go(pos.fens.length - 1)),
-    ctl(t("review.prev_mistake"), t("review.prev_mistake"), press("ArrowUp")),
-    ctl(t("review.next_mistake"), t("review.next_mistake"), press("ArrowDown")),
-    ctl("⇅", t("review.flip"), press("f")),
+    ctl(icon("skip-start-fill"), t("review.first"), () => go(0)),
+    ctl(icon("caret-left-fill"), t("review.prev"), () => go(idx - 1)),
+    ctl(icon("caret-right-fill"), t("review.next"), () => go(idx + 1)),
+    ctl(icon("skip-end-fill"), t("review.last"), () => go(pos.fens.length - 1)),
+    ctl([icon("chevron-double-up", "me-1"), t("review.prev_mistake")], t("review.prev_mistake"), press("ArrowUp")),
+    ctl([icon("chevron-double-down", "me-1"), t("review.next_mistake")], t("review.next_mistake"), press("ArrowDown")),
+    ctl(icon("arrow-down-up"), t("review.flip"), press("f")),
   );
 
   const el = h(

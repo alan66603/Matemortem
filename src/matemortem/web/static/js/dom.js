@@ -23,6 +23,11 @@ export function h(tag, attrs = {}, ...children) {
   return el;
 }
 
+/** A Bootstrap Icons glyph, e.g. icon("star-fill"). Decorative: label the button instead. */
+export function icon(name, extra = "") {
+  return h("i", { class: `bi bi-${name} ${extra}`.trim(), "aria-hidden": "true" });
+}
+
 export function clear(el) {
   el.replaceChildren();
   return el;
