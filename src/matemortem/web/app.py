@@ -26,7 +26,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from matemortem import __version__, db, drills
+from matemortem import __version__, db, drills, play
 from matemortem.analysis import Thresholds
 from matemortem.chesscom import ChessComClient, ChessComError
 from matemortem.engine import EngineService, Evaluation, StockfishNotFoundError
@@ -77,6 +77,16 @@ class AnswerIn(BaseModel):
 
 class RevealIn(BaseModel):
     first_try: bool = True
+
+
+class EngineMoveIn(BaseModel):
+    fen: str
+    level: int = 3
+
+
+class EngineEvalIn(BaseModel):
+    fen: str
+    depth: int = 16
 
 
 def get_conn(request: Request) -> Iterator[sqlite3.Connection]:
@@ -349,6 +359,41 @@ def create_app(
         # Looking at the answer counts as not knowing it.
         updated = drills.record_attempt(conn, row, None, False, scheduled=body.first_try)
         return {"solutions": solutions, "line": line[:8], "drill": _drill_dict(conn, updated)}
+
+    # --- free board ---------------------------------------------------------------
+
+    def playable_board(fen: str) -> chess.Board:
+        try:
+            board = chess.Board(fen)
+        except ValueError:
+            raise HTTPException(400, "bad FEN") from None
+        if not board.is_valid():
+            raise HTTPException(400, "illegal position")
+        return board
+
+    @app.post("/api/engine/move")
+    def engine_move(body: EngineMoveIn) -> dict[str, Any]:
+        board = playable_board(body.fen)
+        if board.is_game_over():
+            raise HTTPException(400, "the game is over")
+        move = run_engine(lambda e: play.engine_move(e, board, body.level))
+        return {"uci": move.uci(), "san": board.san(move)}
+
+    @app.post("/api/engine/eval")
+    def engine_eval(body: EngineEvalIn) -> dict[str, Any]:
+        board = playable_board(body.fen)
+        terminal = Evaluation.for_terminal(board)
+        if terminal is not None:
+            return {"eval": str(terminal), "white_win": terminal.win_percent(chess.WHITE), "pv": []}
+        depth = max(1, min(24, body.depth))
+        info = run_engine(lambda e: e.analyse(board, chess.engine.Limit(depth=depth)))
+        ev = Evaluation.from_pov(info["score"])
+        pv = []
+        b = board.copy(stack=False)
+        for move in info.get("pv", [])[:8]:
+            pv.append(b.san(move))
+            b.push(move)
+        return {"eval": str(ev), "white_win": round(ev.win_percent(chess.WHITE), 1), "pv": pv}
 
     @app.post("/api/fetch", status_code=202)
     def fetch(body: FetchIn, conn: Conn) -> dict[str, Any]:

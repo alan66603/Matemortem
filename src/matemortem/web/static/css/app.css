@@ -326,3 +326,20 @@ h1 { font-size: 1.3rem; margin: 0; }
 .mm-filter.active { background: var(--cat, var(--accent)); border-color: var(--cat, var(--accent)); color: #fff; }
 .mm-filter .n { margin-left: 6px; font-weight: 700; }
 .mm-drills [hidden] { display: none; }
+
+/* --- free board ---------------------------------------------------------------------- */
+
+.mm-free-board .mm-board-wrap { max-width: none; }
+.mm-free-side { align-items: stretch; }
+.mm-free-side p { margin: 0; }
+.mm-fen { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 0.85em; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.mm-moves-text { max-height: 160px; overflow-y: auto; }
+.mm-palette { display: flex; flex-direction: column; gap: 4px; }
+.mm-tool {
+  width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--sq-light) center / 90% no-repeat; cursor: pointer;
+}
+.mm-tool.active { outline: 3px solid var(--accent); }
+.mm-free-side input[type="range"] { flex: 1; }
+.mm-free-side select { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.mm-free-side > .mm-btn { align-self: flex-start; }

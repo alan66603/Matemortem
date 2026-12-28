@@ -112,6 +112,11 @@ export class Board {
     this.setPosition(fenAfter, { lastMove: { from, to }, check });
   }
 
+  /** The square under a pointer event, or null outside the board. */
+  squareAt(e) {
+    return this._squareFromEvent(e);
+  }
+
   destroy() {
     this._cancelInteraction();
     this.el.replaceChildren();
