@@ -1,0 +1,71 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  STOCKFISH_RELEASE: sf_19
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.10", "3.13"]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Lint
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Cache Stockfish
+        id: sf-cache
+        uses: actions/cache@v4
+        with:
+          path: .stockfish
+          key: stockfish-${{ env.STOCKFISH_RELEASE }}-${{ runner.os }}
+
+      - name: Download Stockfish
+        if: steps.sf-cache.outputs.cache-hit != 'true'
+        run: |
+          base="https://github.com/official-stockfish/Stockfish/releases/download/$STOCKFISH_RELEASE"
+          mkdir -p .stockfish
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            curl -fsSL -o sf.zip "$base/stockfish-windows-x86-64-universal.zip"
+            unzip -q sf.zip -d .stockfish
+          else
+            curl -fsSL -o sf.tgz "$base/stockfish-linux-x86-64-universal.tar.gz"
+            tar xzf sf.tgz -C .stockfish
+          fi
+
+      - name: Locate Stockfish
+        run: |
+          exe=$(find .stockfish -type f \( -name 'stockfish-*-universal' -o -name 'stockfish-*-universal.exe' \) | head -1)
+          test -n "$exe"
+          chmod +x "$exe"
+          path="$PWD/$exe"
+          # Python on Windows needs a native path, not Git Bash's /d/a/... form.
+          if [ "$RUNNER_OS" = "Windows" ]; then path=$(cygpath -w "$path"); fi
+          echo "STOCKFISH_PATH=$path" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: uv run pytest -v

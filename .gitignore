@@ -17,3 +17,6 @@ dist/
 stockfish*
 !src/**/stockfish*.py
 *.exe
+
+# Stockfish downloaded by CI
+.stockfish/
