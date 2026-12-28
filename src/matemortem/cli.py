@@ -367,8 +367,23 @@ def cmd_games(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_serve(args: argparse.Namespace) -> int:
+def _port_free(port: int) -> bool:
     import socket
+
+    with socket.socket() as probe:
+        # Match uvicorn: without this, sockets left in TIME_WAIT by the last
+        # run make the port look busy for a minute. (On Windows the flag
+        # would allow stealing a live port, and TIME_WAIT does not block.)
+        if os.name != "nt":
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
     import threading
     import webbrowser
 
@@ -386,19 +401,11 @@ def cmd_serve(args: argparse.Namespace) -> int:
         port = int(saved) if saved else DEFAULT_PORT
     args.port = port
 
-    with socket.socket() as probe:
-        # Match uvicorn: without this, sockets left in TIME_WAIT by the last
-        # run make the port look busy for a minute. (On Windows the flag
-        # would allow stealing a live port, and TIME_WAIT does not block.)
-        if os.name != "nt":
-            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            probe.bind(("127.0.0.1", args.port))
-        except OSError:
-            raise SystemExit(
-                f"error: port {args.port} is in use; is Matemortem already running? "
-                "Try --port with another number."
-            ) from None
+    if not _port_free(port):
+        raise SystemExit(
+            f"error: port {port} is in use; is Matemortem already running? "
+            "Try --port with another number."
+        )
     app = create_app(args.db, use_engine=not args.no_engine, depth=args.depth)
     url = f"http://127.0.0.1:{args.port}/"
     print(f"Matemortem is running at {url} (Ctrl-C to quit)")

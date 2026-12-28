@@ -116,6 +116,7 @@ def test_serve_uses_the_port_setting(dbfile, monkeypatch):
     import uvicorn
 
     seen = {}
+    monkeypatch.setattr("matemortem.cli._port_free", lambda port: True)
     monkeypatch.setattr(uvicorn, "run", lambda app, host, port, log_level: seen.update(port=port))
     _run(dbfile, "serve", "--no-browser", "--no-engine")
     assert seen["port"] == 8631
@@ -124,3 +125,9 @@ def test_serve_uses_the_port_setting(dbfile, monkeypatch):
     assert seen["port"] == 8642
     _run(dbfile, "serve", "--no-browser", "--no-engine", "--port", "8643")
     assert seen["port"] == 8643
+
+
+def test_serve_reports_a_busy_port(dbfile, monkeypatch):
+    monkeypatch.setattr("matemortem.cli._port_free", lambda port: False)
+    with pytest.raises(SystemExit, match="port 8631 is in use"):
+        _run(dbfile, "serve", "--no-browser", "--no-engine")
