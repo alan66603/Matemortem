@@ -10,6 +10,26 @@ import { validateFen } from "/static/vendor/chess.js";
 
 const PIECES = ["K", "Q", "R", "B", "N", "P"];
 const EMPTY_FEN = "8/8/8/8/8/8/8/8 w - - 0 1";
+const SAVE_KEY = "mm-free";
+
+/** The game saved by the last visit, or null. Bad data is ignored. */
+function loadSaved() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SAVE_KEY));
+    if (!saved || typeof saved.startFen !== "string" || !Array.isArray(saved.moves)) return null;
+    const chess = new Chess(saved.startFen);
+    for (const san of saved.moves) chess.move(san);
+    return {
+      chess,
+      startFen: saved.startFen,
+      mode: saved.mode === "engine" ? "engine" : "analysis",
+      userColor: saved.userColor === "b" ? "b" : "w",
+      orientation: saved.orientation === "black" ? "black" : "white",
+    };
+  } catch {
+    return null;
+  }
+}
 
 /** Castling rights that are still possible from where kings and rooks stand. */
 function castlingFor(pieces) {
@@ -71,11 +91,29 @@ export function freeView() {
   let setupTool = "wQ";
   let setupTurn = "w";
   let token = 0; // ignore engine replies from an older position
+  const saved = loadSaved();
+  if (saved) ({ chess, startFen, mode, userColor } = saved);
 
   const boardHolder = h("div", { class: "mm-free-board" });
   const side = h("div", { class: "mm-free-side mm-panel mm-stack" });
   const tabs = h("div", { class: "mm-row mm-tabs" });
   const board = new Board(boardHolder, { onMove: (mv) => userMove(mv) });
+  if (saved) board.setOrientation(saved.orientation);
+
+  // Keep the game across page changes and reloads. Setup mode is not saved:
+  // coming back shows the game it started from.
+  function save() {
+    localStorage.setItem(
+      SAVE_KEY,
+      JSON.stringify({
+        startFen,
+        moves: chess.history(),
+        mode: mode === "setup" ? "analysis" : mode,
+        userColor,
+        orientation: board.orientation,
+      }),
+    );
+  }
 
   function status() {
     if (chess.isCheckmate()) {
@@ -94,6 +132,7 @@ export function freeView() {
     const canMove = !over && !thinking && (mode === "analysis" || chess.turn() === userColor);
     board.setMovable(canMove ? chess.turn() : null, canMove ? legalDests(chess) : new Map());
     renderSide();
+    save();
   }
 
   async function engineTurn() {
@@ -266,7 +305,7 @@ export function freeView() {
         { class: "mm-row" },
         h("button", { class: "mm-btn", onclick: () => newGame() }, t("free.new_game")),
         h("button", { class: "mm-btn", onclick: undo, disabled: !chess.history().length }, t("free.undo")),
-        h("button", { class: "mm-btn", onclick: () => board.flip() }, t("free.flip")),
+        h("button", { class: "mm-btn", onclick: () => { board.flip(); save(); } }, t("free.flip")),
         mode === "analysis"
           ? h("button", { class: "mm-btn", onclick: () => analyze(analysisOut) }, t("free.analyze"))
           : null,
@@ -370,7 +409,8 @@ export function freeView() {
   }
 
   renderTabs();
-  refreshBoard();
+  refreshBoard(lastMoveOf(chess));
+  engineTurn(); // the engine may have been about to move when we left
   const el = h(
     "section",
     { class: "mm-free mm-view" },

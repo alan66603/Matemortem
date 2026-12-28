@@ -145,3 +145,33 @@ def test_board_follows_the_window_size(server, page):
     # Moves still land on the right squares after resizing.
     _drag(page, ".mm-free-board", "g1", "f3")
     assert page.locator(".mm-moves-text").inner_text() == "1. Nf3"
+
+
+def test_free_board_game_survives_leaving_and_reloading(server, page):
+    page.goto(server + "#/free")
+    page.wait_for_selector(".mm-free-side .mm-prompt")
+    _drag(page, ".mm-free-board", "d2", "d4")
+    _drag(page, ".mm-free-board", "g8", "f6")
+    page.goto(server + "#/drills")
+    page.wait_for_selector(".mm-drills")
+    page.goto(server + "#/free")
+    page.wait_for_selector(".mm-free-side .mm-prompt")
+    assert page.locator(".mm-moves-text").inner_text() == "1. d4 Nf6"
+    page.reload()
+    page.wait_for_selector(".mm-free-side .mm-prompt")
+    assert page.locator(".mm-moves-text").inner_text() == "1. d4 Nf6"
+    # The restored game is still playable.
+    _drag(page, ".mm-free-board", "c2", "c4")
+    assert page.locator(".mm-moves-text").inner_text() == "1. d4 Nf6 2. c4"
+
+
+def test_header_fetch_and_gear_buttons(server, page):
+    page.goto(server + "#/free")
+    page.wait_for_selector(".mm-fetch")
+    # The gear's teeth turn on hover; the pawn in the middle does not.
+    assert page.locator(".mm-gear svg path").count() == 2
+    # No username yet: the fetch button sends you to settings to enter one.
+    page.locator(".mm-fetch").click()
+    page.wait_for_selector("#set-language")
+    assert page.evaluate("location.hash") == "#/settings"
+    assert page.locator(".mm-gear").get_attribute("class").split().count("active") == 1
