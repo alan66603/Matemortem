@@ -1,0 +1,415 @@
+// Review one game: board with evaluation bar, move list, mistake markers,
+// best-move arrows and the engine's lines.
+
+import { api } from "../api.js";
+import { Board } from "../board.js";
+import { clear, h } from "../dom.js";
+import { CATEGORY_GLYPH, t } from "../i18n.js";
+import { Chess, checkSquare, sanLine } from "../rules.js";
+import { formatDate } from "./games.js";
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function uciToMove(uci) {
+  return { from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] };
+}
+
+/** Replay the stored moves to get every position. */
+function buildPositions(moves) {
+  if (!moves.length) return { fens: [new Chess().fen()], checks: [null], played: [] };
+  const chess = new Chess(moves[0].fen_before);
+  const fens = [chess.fen()];
+  const checks = [checkSquare(chess)];
+  const played = [];
+  for (const m of moves) {
+    const mv = chess.move(uciToMove(m.uci));
+    played.push({ from: mv.from, to: mv.to });
+    fens.push(chess.fen());
+    checks.push(checkSquare(chess));
+  }
+  return { fens, checks, played };
+}
+
+function moveLabel(m) {
+  return m.color === "white" ? `${m.move_number}. ${m.san}` : `${m.move_number}... ${m.san}`;
+}
+
+/** Number a SAN line that starts with the side to move in `fen`. */
+function numberedLine(fen, sans, max = 10) {
+  const parts = fen.split(" ");
+  let number = Number(parts[5]);
+  let white = parts[1] === "w";
+  const out = [];
+  sans.slice(0, max).forEach((san, i) => {
+    if (white) out.push(`${number}. ${san}`);
+    else out.push(i === 0 ? `${number}... ${san}` : san);
+    if (!white) number += 1;
+    white = !white;
+  });
+  return out.join(" ") + (sans.length > max ? " …" : "");
+}
+
+export function reviewView(gameId) {
+  let game = null;
+  let pos = null;
+  let idx = 0;
+  let hint = false;
+  let orientation = null;
+  let board = null;
+  let pollTimer = null;
+
+  const boardHolder = h("div", { class: "mm-review-board" });
+  const evalBar = h("div", { class: "mm-evalbar" }, h("div", { class: "fill" }), h("span", { class: "label" }));
+  const graph = h("div", { class: "mm-graph" });
+  const moveList = h("div", { class: "mm-movelist" });
+  const info = h("div", { class: "mm-info mm-panel" });
+  const notice = h("div", {});
+  const title = h("div", { class: "mm-review-title" });
+  const summary = h("div", { class: "mm-row mm-mistake-chips" });
+
+  const isMistake = (m) => m && m.category && m.color === game.user_color;
+  const mistakeIdx = () =>
+    game.moves.filter(isMistake).map((m) => m.ply + 1);
+
+  function evalAt(i) {
+    if (!game.moves.length) return null;
+    return i === 0 ? game.moves[0].before : game.moves[i - 1].after;
+  }
+
+  function go(i, withHint = false) {
+    idx = Math.max(0, Math.min(pos.fens.length - 1, i));
+    hint = withHint;
+    render();
+  }
+
+  function render() {
+    const m = idx > 0 ? game.moves[idx - 1] : null;
+    const next = game.moves[idx];
+    const mistake = isMistake(m);
+    const arrows = [];
+    const markers = [];
+    let fen = pos.fens[idx];
+    let lastMove = idx > 0 ? pos.played[idx - 1] : null;
+    let check = pos.checks[idx];
+
+    if (hint && mistake) {
+      // The position before the mistake, with what was played and what was best.
+      fen = m.fen_before;
+      lastMove = idx > 1 ? pos.played[idx - 2] : null;
+      check = pos.checks[idx - 1];
+      arrows.push({ ...uciToMove(m.uci), kind: "played" });
+      const [best] = sanLine(m.fen_before, m.best_pv.slice(0, 1));
+      if (best) arrows.push({ from: best.from, to: best.to, kind: "best" });
+      // Every mate in one is a right answer: show them all.
+      for (const san of m.category === "missed_mate_in_1" ? m.mating_moves : []) {
+        const [alt] = sanLine(m.fen_before, [san]);
+        if (alt && !(best && alt.from === best.from && alt.to === best.to)) {
+          arrows.push({ from: alt.from, to: alt.to, kind: "best" });
+        }
+      }
+    } else {
+      if (mistake) {
+        markers.push({
+          square: lastMove.to,
+          text: CATEGORY_GLYPH[m.category],
+          kind: `cat-${m.category}`,
+          title: t(`cat.${m.category}`),
+        });
+      }
+      if (hint && next && next.best_pv.length) {
+        const [best] = sanLine(next.fen_before, next.best_pv.slice(0, 1));
+        if (best) arrows.push({ from: best.from, to: best.to, kind: "best" });
+      }
+      if (m && m.category === "allowed_mate_in_1" && mistake) {
+        for (const san of m.mating_moves) {
+          const [threat] = sanLine(pos.fens[idx], [san]);
+          if (threat) arrows.push({ from: threat.from, to: threat.to, kind: "threat" });
+        }
+      }
+    }
+
+    board.setOrientation(orientation);
+    board.setPosition(fen, { lastMove, check });
+    board.setArrows(arrows);
+    board.setMarkers(markers);
+    renderEvalBar(hint && mistake ? m.before : evalAt(idx));
+    renderMoveList();
+    renderInfo(m, mistake);
+    renderGraph();
+  }
+
+  function renderEvalBar(ev) {
+    const fill = evalBar.querySelector(".fill");
+    const label = evalBar.querySelector(".label");
+    const white = ev ? ev.white_win : 50;
+    evalBar.classList.toggle("flipped", orientation === "black");
+    fill.style.height = `${white}%`;
+    label.textContent = ev ? ev.label : "";
+    evalBar.title = ev ? `${t("review.eval")}: ${ev.label}` : "";
+  }
+
+  function renderMoveList() {
+    const rows = [];
+    const moves = game.moves;
+    for (let i = 0; i < moves.length; ) {
+      const m = moves[i];
+      const number = m.move_number;
+      const cells = [h("span", { class: "num" }, `${number}.`)];
+      if (m.color === "black") {
+        cells.push(h("span", { class: "mv empty" }, "…"));
+      }
+      for (const color of m.color === "white" ? ["white", "black"] : ["black"]) {
+        const mv = moves[i];
+        if (!mv || mv.move_number !== number || mv.color !== color) break;
+        const mistake = isMistake(mv);
+        const target = mv.ply + 1;
+        cells.push(
+          h(
+            "span",
+            {
+              class: `mv ${mistake ? `mistake cat-${mv.category}` : ""} ${target === idx ? "active" : ""}`,
+              onclick: () => go(target, mistake),
+              title: mistake ? t(`cat.${mv.category}`) : null,
+            },
+            mv.san,
+            mistake ? h("sup", {}, CATEGORY_GLYPH[mv.category]) : null,
+          ),
+        );
+        i += 1;
+      }
+      rows.push(h("div", { class: "mm-moverow" }, cells));
+    }
+    clear(moveList).append(...rows);
+    moveList.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+  }
+
+  function renderInfo(m, mistake) {
+    clear(info);
+    if (!m) {
+      info.append(h("p", { class: "mm-muted" }, t("review.start")));
+      return;
+    }
+    const head = h("div", { class: "mm-row" }, h("strong", {}, moveLabel(m)));
+    if (mistake) head.append(h("span", { class: `mm-chip cat-${m.category}` }, t(`cat.${m.category}`)));
+    info.append(head);
+    if (m.category === "missed_mate_in_1" && mistake) {
+      info.append(h("p", {}, t("review.mating", { moves: m.mating_moves.join(", ") })));
+    }
+    if (m.category === "allowed_mate_in_1" && mistake) {
+      info.append(h("p", {}, t("review.allowed", { moves: m.mating_moves.join(", ") })));
+    }
+    if (m.before && m.after) {
+      const own = m.color === "white" ? (e) => e.white_win : (e) => 100 - e.white_win;
+      info.append(
+        h(
+          "p",
+          {},
+          `${t("review.eval")}: ${m.before.label} → ${m.after.label}`,
+          h("br"),
+          h(
+            "span",
+            { class: "mm-muted" },
+            t("review.win_drop", {
+              before: own(m.before).toFixed(0),
+              after: own(m.after).toFixed(0),
+            }),
+          ),
+        ),
+      );
+    }
+    if (m.best_pv.length) {
+      info.append(
+        h("div", { class: "mm-line" }, h("span", { class: "mm-muted" }, `${t("review.best_line")}: `), numberedLine(m.fen_before, m.best_pv)),
+      );
+    }
+    if (m.reply_pv.length) {
+      info.append(
+        h("div", { class: "mm-line" }, h("span", { class: "mm-muted" }, `${t("review.reply_line")}: `), numberedLine(pos.fens[idx], m.reply_pv)),
+      );
+    }
+    if (mistake) {
+      info.append(
+        h(
+          "button",
+          { class: `mm-btn small ${hint ? "primary" : ""}`, onclick: () => go(idx, !hint) },
+          t("review.show_best"),
+        ),
+      );
+    }
+  }
+
+  function renderGraph() {
+    const n = pos.fens.length;
+    const values = [];
+    for (let i = 0; i < n; i += 1) values.push(evalAt(i)?.white_win ?? null);
+    if (values.every((v) => v === null)) {
+      clear(graph);
+      return;
+    }
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${Math.max(n - 1, 1)} 100`);
+    svg.setAttribute("preserveAspectRatio", "none");
+    const pts = values.map((v, i) => `${i},${100 - (v ?? 50)}`).join(" ");
+    const area = document.createElementNS(SVG_NS, "polygon");
+    area.setAttribute("points", `0,100 ${pts} ${n - 1},100`);
+    area.setAttribute("class", "area");
+    const mid = document.createElementNS(SVG_NS, "line");
+    mid.setAttribute("x1", 0);
+    mid.setAttribute("x2", n - 1);
+    mid.setAttribute("y1", 50);
+    mid.setAttribute("y2", 50);
+    mid.setAttribute("class", "mid");
+    const cursor = document.createElementNS(SVG_NS, "line");
+    cursor.setAttribute("x1", idx);
+    cursor.setAttribute("x2", idx);
+    cursor.setAttribute("y1", 0);
+    cursor.setAttribute("y2", 100);
+    cursor.setAttribute("class", "cursor");
+    svg.append(area, mid, cursor);
+    const dots = h("div", { class: "dots" });
+    for (const m of game.moves.filter(isMistake)) {
+      const i = m.ply + 1;
+      dots.append(
+        h("span", {
+          class: `dot cat-${m.category}`,
+          style: `left:${(i / Math.max(n - 1, 1)) * 100}%; top:${100 - (values[i] ?? 50)}%`,
+          title: `${moveLabel(m)} ${t(`cat.${m.category}`)}`,
+        }),
+      );
+    }
+    svg.addEventListener("click", (e) => {
+      const rect = svg.getBoundingClientRect();
+      go(Math.round(((e.clientX - rect.left) / rect.width) * (n - 1)));
+    });
+    clear(graph).append(svg, dots);
+  }
+
+  function renderHeaderAndSummary() {
+    const you = (name, color) =>
+      game.user_color === color ? h("strong", {}, name, t("review.yours")) : name;
+    clear(title).append(
+      h("a", { href: "#/games" }, t("review.back")),
+      h("h1", {}, you(game.white, "white"), " – ", you(game.black, "black"), "  ", game.result || ""),
+      h("span", { class: "mm-muted" }, [formatDate(game.played_at), game.time_class, game.engine && `${game.engine} d${game.depth}`].filter(Boolean).join(" · ")),
+    );
+    clear(notice);
+    if (game.status === "failed") {
+      notice.append(
+        h(
+          "p",
+          { class: "mm-error" },
+          t("review.failed", { error: game.error || "" }),
+          " ",
+          h("button", { class: "mm-btn small", onclick: reanalyze }, t("review.reanalyze")),
+        ),
+      );
+    } else if (game.status !== "done") {
+      notice.append(h("p", { class: "mm-muted" }, t("review.not_analyzed")));
+    }
+    const mistakes = game.moves.filter(isMistake);
+    clear(summary);
+    if (game.status === "done" && !mistakes.length) {
+      summary.append(h("span", { class: "mm-muted" }, t("review.no_mistakes")));
+    }
+    for (const m of mistakes) {
+      summary.append(
+        h(
+          "button",
+          { class: `mm-chip cat-${m.category} clickable`, onclick: () => go(m.ply + 1, true) },
+          `${moveLabel(m)} ${t(`cat.${m.category}`)}`,
+        ),
+      );
+    }
+  }
+
+  async function reanalyze() {
+    await api.post(`/api/games/${gameId}/reanalyze`);
+    load();
+  }
+
+  async function load() {
+    try {
+      const fresh = await api.get(`/api/games/${gameId}`);
+      const firstLoad = game === null;
+      game = fresh;
+      pos = buildPositions(game.moves);
+      if (firstLoad) orientation = game.user_color;
+      if (idx > pos.fens.length - 1) idx = pos.fens.length - 1;
+      renderHeaderAndSummary();
+      render();
+      clearTimeout(pollTimer);
+      if (game.status === "pending" || game.status === "running") {
+        pollTimer = setTimeout(load, 3000);
+      }
+    } catch (e) {
+      clear(el).append(h("p", { class: "mm-error" }, t("common.error", { msg: e.message })));
+    }
+  }
+
+  function onKey(e) {
+    if (!game || e.target.closest("input, textarea, select")) return;
+    const marks = mistakeIdx();
+    const actions = {
+      ArrowLeft: () => go(idx - 1),
+      ArrowRight: () => go(idx + 1),
+      Home: () => go(0),
+      End: () => go(pos.fens.length - 1),
+      ArrowUp: () => {
+        const prev = marks.filter((i) => i < idx).pop();
+        if (prev !== undefined) go(prev, true);
+      },
+      ArrowDown: () => {
+        const nextMark = marks.find((i) => i > idx);
+        if (nextMark !== undefined) go(nextMark, true);
+      },
+      b: () => go(idx, !hint),
+      f: () => {
+        orientation = orientation === "white" ? "black" : "white";
+        render();
+      },
+    };
+    const fn = actions[e.key];
+    if (fn) {
+      e.preventDefault();
+      fn();
+    }
+  }
+
+  const controls = h(
+    "div",
+    { class: "mm-row mm-controls" },
+    h("button", { class: "mm-btn", title: t("review.first"), onclick: () => go(0) }, "|◀"),
+    h("button", { class: "mm-btn", title: t("review.prev"), onclick: () => go(idx - 1) }, "◀"),
+    h("button", { class: "mm-btn", title: t("review.next"), onclick: () => go(idx + 1) }, "▶"),
+    h("button", { class: "mm-btn", title: t("review.last"), onclick: () => go(pos.fens.length - 1) }, "▶|"),
+    h("button", { class: "mm-btn", title: t("review.prev_mistake"), onclick: () => onKey({ key: "ArrowUp", preventDefault() {}, target: document.body }) }, t("review.prev_mistake")),
+    h("button", { class: "mm-btn", title: t("review.next_mistake"), onclick: () => onKey({ key: "ArrowDown", preventDefault() {}, target: document.body }) }, t("review.next_mistake")),
+    h("button", { class: "mm-btn", title: t("review.flip"), onclick: () => onKey({ key: "f", preventDefault() {}, target: document.body }) }, "⇅"),
+  );
+
+  const el = h(
+    "section",
+    { class: "mm-review" },
+    title,
+    notice,
+    summary,
+    h(
+      "div",
+      { class: "mm-review-grid" },
+      h("div", { class: "mm-review-left" }, h("div", { class: "mm-board-row" }, evalBar, boardHolder), controls, graph),
+      h("div", { class: "mm-review-right" }, info, moveList, h("small", { class: "mm-muted" }, t("review.keys"))),
+    ),
+  );
+
+  board = new Board(boardHolder, { orientation: "white" });
+  document.addEventListener("keydown", onKey);
+  load();
+  return {
+    el,
+    destroy() {
+      clearTimeout(pollTimer);
+      document.removeEventListener("keydown", onKey);
+      board.destroy();
+    },
+  };
+}
