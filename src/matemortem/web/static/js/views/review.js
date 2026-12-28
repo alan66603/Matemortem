@@ -6,7 +6,7 @@ import { Board } from "../board.js";
 import { clear, h } from "../dom.js";
 import { CATEGORY_GLYPH, t } from "../i18n.js";
 import { Chess, checkSquare, sanLine } from "../rules.js";
-import { formatDate } from "./games.js";
+import { formatDate, paintStar, playersLabel, starButton } from "./games.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -67,7 +67,8 @@ export function reviewView(gameId) {
   const title = h("div", { class: "mm-review-title" });
   const summary = h("div", { class: "mm-row mm-mistake-chips" });
 
-  const isMistake = (m) => m && m.category && m.color === game.user_color;
+  // In a game against yourself both sides' mistakes count.
+  const isMistake = (m) => m && m.category && (game.user_color === "both" || m.color === game.user_color);
   const mistakeIdx = () =>
     game.moves.filter(isMistake).map((m) => m.ply + 1);
 
@@ -287,11 +288,25 @@ export function reviewView(gameId) {
   }
 
   function renderHeaderAndSummary() {
-    const you = (name, color) =>
-      game.user_color === color ? h("strong", {}, name, t("review.yours")) : name;
+    const star = starButton(game.favorite, async () => {
+      const next = !game.favorite;
+      paintStar(star, next);
+      try {
+        await api.put(`/api/games/${gameId}/favorite`, { favorite: next });
+        game.favorite = next;
+      } catch {
+        paintStar(star, game.favorite);
+      }
+    });
     clear(title).append(
       h("a", { href: "#/games" }, t("review.back")),
-      h("h1", {}, you(game.white, "white"), " – ", you(game.black, "black"), "  ", game.result || ""),
+      h(
+        "h1",
+        { class: "mm-row" },
+        star,
+        playersLabel(game),
+        h("span", {}, game.result && game.result !== "*" ? game.result : t("games.result.unfinished")),
+      ),
       h("span", { class: "mm-muted" }, [formatDate(game.played_at), game.time_class, game.engine && `${game.engine} d${game.depth}`].filter(Boolean).join(" · ")),
     );
     clear(notice);
@@ -313,15 +328,28 @@ export function reviewView(gameId) {
     if (game.status === "done" && !mistakes.length) {
       summary.append(h("span", { class: "mm-muted" }, t("review.no_mistakes")));
     }
-    for (const m of mistakes) {
-      summary.append(
-        h(
-          "button",
-          { class: `mm-chip cat-${m.category} clickable`, onclick: () => go(m.ply + 1, true) },
-          `${moveLabel(m)} ${t(`cat.${m.category}`)}`,
-        ),
+    const chip = (m) =>
+      h(
+        "button",
+        { class: `mm-chip cat-${m.category} clickable`, onclick: () => go(m.ply + 1, true) },
+        `${moveLabel(m)} ${t(`cat.${m.category}`)}`,
       );
+    if (game.user_color === "both" && game.status === "done") {
+      // Each side's mistakes on their own line, counted apart.
+      for (const color of ["white", "black"]) {
+        const own = mistakes.filter((m) => m.color === color);
+        summary.append(
+          h(
+            "div",
+            { class: "mm-row mm-side-mistakes" },
+            h("strong", {}, t(`review.side_mistakes.${color}`, { n: own.length })),
+            ...own.map(chip),
+          ),
+        );
+      }
+      return;
     }
+    for (const m of mistakes) summary.append(chip(m));
   }
 
   async function reanalyze() {
@@ -335,7 +363,7 @@ export function reviewView(gameId) {
       const firstLoad = game === null;
       game = fresh;
       pos = buildPositions(game.moves);
-      if (firstLoad) orientation = game.user_color;
+      if (firstLoad) orientation = game.user_color === "black" ? "black" : "white";
       if (idx > pos.fens.length - 1) idx = pos.fens.length - 1;
       renderHeaderAndSummary();
       render();

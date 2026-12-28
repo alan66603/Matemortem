@@ -434,3 +434,24 @@ h1 { font-size: 1.3rem; margin: 0; }
   .mm-view-right > .mm-movelist { max-height: 50vh; }
   .mm-table .col-optional { display: none; }
 }
+
+/* --- games list ------------------------------------------------------------------- */
+.mm-filters { gap: 8px; flex-wrap: wrap; }
+.mm-search { flex: 1 1 240px; min-width: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.mm-star {
+  border: 0; background: none; cursor: pointer; padding: 0 4px;
+  font-size: 1.15em; line-height: 1; color: var(--muted);
+}
+.mm-star.on { color: #d4a017; }
+.mm-star:hover { color: #d4a017; }
+.mm-table .star-cell { width: 1%; }
+.mm-source {
+  margin-left: 8px; padding: 1px 6px; border-radius: 4px;
+  font-size: 0.8em; color: var(--muted); border: 1px solid var(--line);
+}
+.mm-table .outcome-win { color: #2e7d32; font-weight: 600; }
+.mm-table .outcome-loss { color: #c62828; }
+.mm-review-title h1 { gap: 8px; flex-wrap: wrap; }
+.mm-review-title h1 .mm-star { font-size: 1em; }
+.mm-mistake-chips:has(.mm-side-mistakes) { flex-direction: column; align-items: stretch; max-height: 160px; }
+.mm-side-mistakes { gap: 6px; flex-wrap: wrap; }

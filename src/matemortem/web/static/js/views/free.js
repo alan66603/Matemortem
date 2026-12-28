@@ -12,6 +12,10 @@ const PIECES = ["K", "Q", "R", "B", "N", "P"];
 const EMPTY_FEN = "8/8/8/8/8/8/8/8 w - - 0 1";
 const SAVE_KEY = "mm-free";
 
+function newUid() {
+  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 /** The game saved by the last visit, or null. Bad data is ignored. */
 function loadSaved() {
   try {
@@ -22,6 +26,7 @@ function loadSaved() {
     return {
       chess,
       startFen: saved.startFen,
+      uid: typeof saved.uid === "string" && saved.uid ? saved.uid : newUid(),
       mode: saved.mode === "engine" ? "engine" : "analysis",
       userColor: saved.userColor === "b" ? "b" : "w",
       orientation: saved.orientation === "black" ? "black" : "white",
@@ -91,8 +96,9 @@ export function freeView() {
   let setupTool = "wQ";
   let setupTurn = "w";
   let token = 0; // ignore engine replies from an older position
+  let uid = newUid(); // names this game when it is sent for analysis
   const saved = loadSaved();
-  if (saved) ({ chess, startFen, mode, userColor } = saved);
+  if (saved) ({ chess, startFen, mode, userColor, uid } = saved);
 
   const boardHolder = h("div", { class: "mm-free-board" });
   const side = h("div", { class: "mm-free-side mm-panel mm-stack" });
@@ -106,6 +112,7 @@ export function freeView() {
     localStorage.setItem(
       SAVE_KEY,
       JSON.stringify({
+        uid,
         startFen,
         moves: chess.history(),
         mode: mode === "setup" ? "analysis" : mode,
@@ -171,6 +178,7 @@ export function freeView() {
     thinking = false;
     chess = new Chess(fen);
     startFen = chess.fen();
+    uid = newUid();
     board.setOrientation(mode === "engine" && userColor === "b" ? "black" : board.orientation);
     refreshBoard();
     engineTurn();
@@ -194,6 +202,23 @@ export function freeView() {
       clear(out).append(t("free.eval", { eval: r.eval, pv: r.pv.join(" ") || "—" }));
     } catch (e) {
       clear(out).append(h("span", { class: "mm-error" }, e.status === 503 ? t("drills.need_engine") : e.message));
+    }
+  }
+
+  // Store the game with the analyzed games (apart from online ones) and open it.
+  async function sendForAnalysis(button, out) {
+    button.disabled = true;
+    const body = { uid, start_fen: startFen, moves: chess.history() };
+    if (mode === "engine") {
+      body.user_color = userColor === "w" ? "white" : "black";
+      body.level = level;
+    }
+    try {
+      const r = await api.post("/api/games/free", body);
+      location.hash = `#/games/${r.id}`;
+    } catch (e) {
+      button.disabled = false;
+      clear(out).append(h("span", { class: "mm-error" }, e.message));
     }
   }
 
@@ -261,6 +286,20 @@ export function freeView() {
     );
   }
 
+  function exportRow(out) {
+    const button = h(
+      "button",
+      {
+        class: "mm-btn primary mm-export",
+        disabled: !chess.history().length || thinking,
+        onclick: () => sendForAnalysis(button, out),
+      },
+      t("free.export"),
+    );
+    const hint = mode === "engine" ? t("free.export_hint_engine") : t("free.export_hint_self");
+    return h("div", { class: "mm-row" }, button, h("small", { class: "mm-muted" }, hint));
+  }
+
   function renderSide() {
     if (mode === "setup") {
       renderSetupSide();
@@ -312,6 +351,7 @@ export function freeView() {
       ),
       analysisOut,
       h("div", { class: "mm-line mm-moves-text" }, moveListText()),
+      exportRow(analysisOut),
       fenRow(),
     );
     clear(side).append(...items.filter(Boolean));

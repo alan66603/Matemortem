@@ -75,7 +75,7 @@ Settings. It runs only on your machine: the server listens on 127.0.0.1,
 refuses requests from other sites, and analyzes queued games in the
 background while it runs.
 
-- **Review**: move list, evaluation bar and graph, mistake markers, and
+- **Games**: the games list (see below) and the review of each game: move list, evaluation bar and graph, mistake markers, and
   for each mistake the move played and the best move as arrows. Use ← and
   → to step through moves, ↑ and ↓ to jump between mistakes, B to show the
   best move, and F to flip the board.
@@ -91,6 +91,19 @@ background while it runs.
   at levels 1 to 8, or set up a position piece by piece or from FEN. The
   lowest levels blunder on purpose, because Stockfish cannot limit its
   rating below about 1320.
+
+### Games list, favourites and free-board games
+
+The games list has three tabs: online games (fetched or pasted), local games
+(sent from the free board) and favourites (click ☆ on any game). Each tab
+can be filtered by result, sorted by date or number of mistakes, and
+searched by Matemortem id (`12` or `#12`), Chess.com game id or link, or
+player name.
+
+On the free board, **Send for analysis** stores the current game, finished
+or not, and opens its review. A game against the engine is analyzed for
+your side; a game against yourself is analyzed for both sides, with each
+side's mistakes counted apart. Local games never become drills.
 
 ## Command line
 

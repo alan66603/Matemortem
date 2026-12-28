@@ -175,3 +175,24 @@ def test_header_fetch_and_gear_buttons(server, page):
     page.wait_for_selector("#set-language")
     assert page.evaluate("location.hash") == "#/settings"
     assert page.locator(".mm-gear").get_attribute("class").split().count("active") == 1
+
+
+def test_send_self_play_for_analysis_and_favourite_it(server, page):
+    page.goto(server + "#/free")
+    page.wait_for_selector(".mm-free-side .mm-prompt")
+    for a, b in [("f2", "f3"), ("e7", "e5"), ("g2", "g4"), ("b8", "c6")]:
+        _drag(page, ".mm-free-board", a, b)
+    page.locator(".mm-export").click()  # unfinished games are fine
+    page.wait_for_selector(".mm-side-mistakes", timeout=30000)
+    sides = page.locator(".mm-side-mistakes").all_inner_texts()
+    assert len(sides) == 2 and "g4" in sides[0] and "Nc6" in sides[1]
+    page.locator(".mm-review-title .mm-star").click()
+
+    page.goto(server + "#/games")
+    page.wait_for_selector(".mm-tabs")
+    page.locator(".mm-tabs button").nth(2).click()  # favourites
+    page.wait_for_selector(".mm-table tbody tr")
+    assert page.locator(".mm-table tbody tr").count() == 1
+    page.locator(".mm-tabs button").nth(0).click()  # online games: the export is not there
+    page.wait_for_timeout(500)
+    assert "f3" not in page.locator(".mm-games").inner_text()
