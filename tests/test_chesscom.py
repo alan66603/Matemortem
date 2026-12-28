@@ -1,5 +1,7 @@
 """Chess.com client and fetcher, against a fake API (no network)."""
 
+from datetime import date
+
 import httpx
 import pytest
 
@@ -135,15 +137,28 @@ def test_server_errors_back_off_exponentially_then_give_up():
     assert len(api.requests) == 4
 
 
-def test_select_archives():
-    assert select_archives(MONTHS, set(), months=3, everything=False) == MONTHS[-3:]
+DEC_2026 = date(2026, 12, 28)
+
+
+def test_select_archives_counts_calendar_months():
+    sparse = [f"{BASE}/2023/07", f"{BASE}/2024/02", f"{BASE}/2026/11", f"{BASE}/2026/12"]
+    # Only months with games have archives; 2023 and 2024 are not "recent".
+    assert select_archives(sparse, set(), months=3, everything=False, today=DEC_2026) == sparse[2:]
+    assert select_archives(sparse, set(), months=1, everything=False, today=DEC_2026) == sparse[3:]
+    # Across a year boundary: Jan 2027 with 3 months reaches back to Nov 2026.
+    jan = date(2027, 1, 5)
+    assert select_archives(sparse, set(), months=3, everything=False, today=jan) == sparse[2:]
+    assert select_archives(sparse, set(), months=0, everything=False, today=DEC_2026) == []
+
+
+def test_select_archives_after_a_previous_fetch():
     assert select_archives(MONTHS, {MONTHS[1]}, months=3, everything=False) == MONTHS[1:]
     assert select_archives(MONTHS, {MONTHS[-1]}, months=3, everything=True) == MONTHS
 
 
 def test_fetch_imports_standard_games_only(conn):
     with _client(FakeApi()) as client:
-        report = fetch_games(conn, client, "TestUser", months=2)
+        report = fetch_games(conn, client, "TestUser", months=2, today=DEC_2026)
     assert (report.added, report.duplicates, report.months_checked) == (3, 0, 2)
     games = {g["url"]: g for g in db.list_games(conn)}
     assert set(games) == {
@@ -160,7 +175,7 @@ def test_fetch_imports_standard_games_only(conn):
 
 def test_refetch_uses_etags_and_only_recent_months(conn):
     with _client(FakeApi()) as client:
-        fetch_games(conn, client, "testuser", months=2)
+        fetch_games(conn, client, "testuser", months=2, today=DEC_2026)
     api = FakeApi()
     with _client(api) as client:
         report = fetch_games(conn, client, "testuser")
@@ -175,6 +190,6 @@ def test_pasted_pgn_and_fetched_game_are_the_same_game(conn):
     (pasted,) = parse_pgn_text(_pgn("game2", "rival3", "TestUser", "12:00:00"), username="testuser")
     assert db.insert_game(conn, pasted.game) is not None
     with _client(FakeApi()) as client:
-        report = fetch_games(conn, client, "testuser", months=1)
+        report = fetch_games(conn, client, "testuser", months=1, today=DEC_2026)
     assert report.duplicates == 1
     assert len(db.list_games(conn)) == 2  # pasted game2 + fetched game1 copy

@@ -6,6 +6,7 @@ import io
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
 
 import chess.pgn
 
@@ -26,23 +27,44 @@ class FetchReport:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
 
 
+def _archive_month(url: str) -> tuple[int, int] | None:
+    """(year, month) from an archive URL ending in /YYYY/MM."""
+    parts = url.rstrip("/").split("/")
+    try:
+        return int(parts[-2]), int(parts[-1])
+    except (IndexError, ValueError):
+        return None
+
+
 def select_archives(
-    archives: list[str], already_fetched: set[str], *, months: int, everything: bool
+    archives: list[str],
+    already_fetched: set[str],
+    *,
+    months: int,
+    everything: bool,
+    today: date | None = None,
 ) -> list[str]:
     """Which monthly archives to request, oldest first.
 
     - `everything`: all of them (unchanged months cost only a 304).
-    - First fetch: the last `months` months.
+    - First fetch: archives from the last `months` calendar months,
+      counting the current month.
     - Later fetches: from the newest month fetched before (it may have new
       games) up to now.
     """
-    ordered = sorted(archives)
+    ordered = sorted(archives, key=lambda a: _archive_month(a) or (0, 0))
     if everything:
         return ordered
     seen = [a for a in ordered if a in already_fetched]
     if seen:
-        return [a for a in ordered if a >= seen[-1]]
-    return ordered[-months:] if months > 0 else []
+        newest = _archive_month(seen[-1]) or (0, 0)
+        return [a for a in ordered if (_archive_month(a) or (0, 0)) >= newest]
+    if months <= 0:
+        return []
+    today = today or datetime.now(timezone.utc).date()
+    index = today.year * 12 + today.month - 1 - (months - 1)
+    cutoff = (index // 12, index % 12 + 1)
+    return [a for a in ordered if (_archive_month(a) or (0, 0)) >= cutoff]
 
 
 def import_api_game(
@@ -82,6 +104,7 @@ def fetch_games(
     *,
     months: int = 3,
     everything: bool = False,
+    today: date | None = None,
     on_month: Callable[[str, int], None] | None = None,
 ) -> FetchReport:
     """Fetch new games for `username`. Requests go out one at a time."""
@@ -89,7 +112,11 @@ def fetch_games(
     report = FetchReport()
     archives = client.archives(username)
     chosen = select_archives(
-        archives, db.fetched_archives(conn, key), months=months, everything=everything
+        archives,
+        db.fetched_archives(conn, key),
+        months=months,
+        everything=everything,
+        today=today,
     )
     for url in chosen:
         state = db.get_fetch_state(conn, key, url)
