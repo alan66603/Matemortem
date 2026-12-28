@@ -29,3 +29,16 @@ def fixture_game():
         return load_game(name), USER_COLOR[name]
 
     return _load
+
+
+@pytest.fixture(scope="session")
+def engine():
+    """A Stockfish process, or skip the test if none is configured."""
+    from matemortem.engine import StockfishNotFoundError, open_engine
+
+    try:
+        eng = open_engine()
+    except StockfishNotFoundError as exc:
+        pytest.skip(str(exc).splitlines()[0])
+    yield eng
+    eng.quit()
