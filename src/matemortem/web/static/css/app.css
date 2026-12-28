@@ -1,1 +1,222 @@
-/* styles */
+/* Matemortem. Own palette and layout; nothing copied from other chess sites. */
+
+:root {
+  --bg: #f4f2ee;
+  --panel: #ffffff;
+  --ink: #23252b;
+  --muted: #6b6f78;
+  --line: #dedad2;
+  --accent: #2f6f8f;
+  --accent-ink: #ffffff;
+  --sq-light: #ebe4d3;
+  --sq-dark: #9aaab3;
+  --sq-last: rgba(236, 190, 70, 0.45);
+  --sq-selected: rgba(47, 111, 143, 0.45);
+  --sq-check: rgba(214, 64, 52, 0.75);
+  --good: #2e8b57;
+  --bad: #c2412d;
+  --cat-mate1: #b3261e;
+  --cat-allow1: #d0461f;
+  --cat-shortmate: #c8661a;
+  --cat-hung: #b08100;
+  --cat-tactic: #6a4fb3;
+  --cat-other: #5f6b7a;
+  --radius: 8px;
+  font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1e22;
+    --panel: #26292e;
+    --ink: #e8e6e1;
+    --muted: #a0a4ab;
+    --line: #3a3e45;
+    --accent: #5aa6c9;
+    --accent-ink: #10181c;
+    --sq-light: #c9c2b2;
+    --sq-dark: #6f8591;
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input, select, textarea { font: inherit; color: inherit; }
+
+/* --- app shell ------------------------------------------------------------ */
+
+.mm-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 20px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.mm-brand { font-weight: 700; letter-spacing: 0.02em; }
+.mm-nav { display: flex; gap: 4px; }
+.mm-nav a {
+  padding: 6px 12px;
+  border-radius: 6px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.mm-nav a.active { background: var(--accent); color: var(--accent-ink); }
+.mm-nav a .count {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 0.8em;
+  background: var(--bad);
+  color: #fff;
+}
+.mm-spacer { flex: 1; }
+.mm-status { font-size: 0.9em; color: var(--muted); }
+.mm-main { padding: 20px; max-width: 1280px; margin: 0 auto; }
+
+.mm-btn {
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  cursor: pointer;
+}
+.mm-btn:hover { border-color: var(--accent); }
+.mm-btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.mm-btn:disabled { opacity: 0.5; cursor: default; }
+.mm-btn.small { padding: 2px 8px; font-size: 0.9em; }
+
+.mm-panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px;
+}
+.mm-muted { color: var(--muted); }
+.mm-error { color: var(--bad); }
+.mm-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.mm-stack { display: flex; flex-direction: column; gap: 12px; }
+
+/* --- board ------------------------------------------------------------------ */
+
+.mm-board-wrap { width: 100%; max-width: 640px; }
+.mm-board {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  user-select: none;
+  touch-action: none;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.mm-squares {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  grid-template-rows: repeat(8, 1fr);
+}
+.mm-sq { position: relative; }
+.mm-sq.light { background: var(--sq-light); }
+.mm-sq.dark { background: var(--sq-dark); }
+.mm-sq.last { box-shadow: inset 0 0 0 100px var(--sq-last); }
+.mm-sq.selected { box-shadow: inset 0 0 0 100px var(--sq-selected); }
+.mm-sq.check { background-image: radial-gradient(circle, var(--sq-check) 0%, transparent 70%); }
+.mm-sq.hover { box-shadow: inset 0 0 0 4px rgba(255, 255, 255, 0.8); }
+.mm-sq.target::after {
+  content: "";
+  position: absolute;
+  inset: 37%;
+  border-radius: 50%;
+  background: rgba(20, 40, 50, 0.3);
+}
+.mm-sq.capture::after {
+  content: "";
+  position: absolute;
+  inset: 4%;
+  border-radius: 50%;
+  border: 5px solid rgba(20, 40, 50, 0.3);
+}
+
+.mm-pieces, .mm-coords, .mm-markers { position: absolute; inset: 0; pointer-events: none; }
+.mm-piece {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 12.5%;
+  height: 12.5%;
+  background-size: cover;
+  will-change: transform;
+}
+.mm-piece.mm-animate { transition: transform 0.2s ease; }
+.mm-piece.dragging { z-index: 10; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.35)); transform-origin: center; }
+
+.mm-coord { position: absolute; font-size: clamp(8px, 1.6vw, 12px); font-weight: 600; }
+.mm-coord.on-light { color: var(--sq-dark); }
+.mm-coord.on-dark { color: var(--sq-light); }
+.mm-file { bottom: 1px; width: 12.5%; text-align: right; padding-right: 3px; }
+.mm-rank { left: 3px; height: 12.5%; padding-top: 1px; }
+
+.mm-arrows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.mm-arrow { stroke-width: 0.16; stroke-linecap: round; opacity: 0.8; }
+.mm-arrow.best { stroke: #2e8b57; }
+.mm-arrow-head.best path { fill: #2e8b57; }
+.mm-arrow.played { stroke: #c2412d; }
+.mm-arrow-head.played path { fill: #c2412d; }
+.mm-arrow.threat { stroke: #d0461f; stroke-dasharray: 0.25 0.15; }
+.mm-arrow-head.threat path { fill: #d0461f; }
+
+.mm-marker {
+  position: absolute;
+  transform: translate(-75%, -25%);
+  min-width: 1.6em;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: clamp(9px, 1.7vw, 13px);
+  font-weight: 700;
+  line-height: 1.6em;
+  text-align: center;
+  color: #fff;
+  background: var(--cat-other);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  z-index: 5;
+}
+
+.mm-promo { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.35); z-index: 20; }
+.mm-promo-box {
+  position: absolute;
+  width: 12.5%;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+.mm-promo-box:not([style*="top: 0"]) { flex-direction: column-reverse; }
+.mm-promo-choice {
+  aspect-ratio: 1;
+  border: 0;
+  background: transparent center / cover no-repeat;
+  cursor: pointer;
+}
+.mm-promo-choice:hover { background-color: var(--sq-selected); }
+
+/* --- categories ---------------------------------------------------------------- */
+
+.cat-missed_mate_in_1 { --cat: var(--cat-mate1); }
+.cat-allowed_mate_in_1 { --cat: var(--cat-allow1); }
+.cat-allowed_short_mate, .cat-missed_short_mate { --cat: var(--cat-shortmate); }
+.cat-hung_material { --cat: var(--cat-hung); }
+.cat-missed_tactic { --cat: var(--cat-tactic); }
+.cat-other_mistake { --cat: var(--cat-other); }
+.mm-marker[class*="cat-"] { background: var(--cat); }
+.mm-chip {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.85em;
+  color: #fff;
+  background: var(--cat, var(--cat-other));
+}
