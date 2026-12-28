@@ -258,3 +258,26 @@ def test_games_api_filters(client):
     assert get(result="win") == 0
     assert client.get("/api/games", params={"group": "bogus"}).status_code == 400
     assert client.get("/api/games", params={"sort": "bogus"}).status_code == 400
+
+
+def test_delete_local_game_only(app, client):
+    r = client.post("/api/games/free", json={"uid": "d", "start_fen": START, "moves": SELF_PLAY})
+    game_id = r.json()["id"]
+    _wait_idle(app)
+    assert client.delete(f"/api/games/{game_id}").json() == {"deleted": True}
+    assert client.get(f"/api/games/{game_id}").status_code == 404
+    assert client.get("/api/games", params={"group": "local"}).json() == []
+    assert client.delete(f"/api/games/{game_id}").status_code == 404
+
+    client.put("/api/settings", json={"username": "me"})
+    pgn = (FIXTURES / "game3.pgn").read_text()
+    (online_id,) = client.post("/api/import", json={"pgn": pgn}).json()["added"]
+    assert client.delete(f"/api/games/{online_id}").status_code == 403
+    assert client.get(f"/api/games/{online_id}").status_code == 200
+
+
+def test_deleted_game_takes_its_moves(conn):
+    db.delete_game(conn, 2)
+    assert conn.execute("SELECT count(*) FROM moves WHERE game_id = 2").fetchone()[0] == 0
+    with pytest.raises(db.NotDeletableError):
+        db.delete_game(conn, 1)

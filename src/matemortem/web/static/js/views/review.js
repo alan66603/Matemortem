@@ -6,7 +6,7 @@ import { Board } from "../board.js";
 import { clear, h } from "../dom.js";
 import { CATEGORY_GLYPH, t } from "../i18n.js";
 import { Chess, checkSquare, sanLine } from "../rules.js";
-import { formatDate, paintStar, playersLabel, starButton } from "./games.js";
+import { confirmDelete, formatDate, isLocal, paintStar, playersLabel, starButton } from "./games.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -306,6 +306,22 @@ export function reviewView(gameId) {
         star,
         playersLabel(game),
         h("span", {}, game.result && game.result !== "*" ? game.result : t("games.result.unfinished")),
+        isLocal(game)
+          ? h(
+              "button",
+              {
+                class: "mm-btn small mm-delete-game",
+                onclick: async () => {
+                  try {
+                    if (await confirmDelete(game)) location.hash = "#/games";
+                  } catch (err) {
+                    alert(err.message);
+                  }
+                },
+              },
+              t("games.delete"),
+            )
+          : null,
       ),
       h("span", { class: "mm-muted" }, [formatDate(game.played_at), game.time_class, game.engine && `${game.engine} d${game.depth}`].filter(Boolean).join(" · ")),
     );

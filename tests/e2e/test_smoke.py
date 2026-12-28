@@ -196,3 +196,23 @@ def test_send_self_play_for_analysis_and_favourite_it(server, page):
     page.locator(".mm-tabs button").nth(0).click()  # online games: the export is not there
     page.wait_for_timeout(500)
     assert "f3" not in page.locator(".mm-games").inner_text()
+
+
+def test_delete_a_local_game(server, page):
+    page.goto(server + "#/free")
+    page.wait_for_selector(".mm-free-side .mm-prompt")
+    _drag(page, ".mm-free-board", "a2", "a4")
+    page.locator(".mm-export").click()
+    page.wait_for_selector(".mm-delete-game")
+    game_id = page.evaluate("location.hash").rsplit("/", 1)[-1]
+    page.once("dialog", lambda d: d.accept())
+    page.locator(".mm-delete-game").click()
+    page.wait_for_url("**#/games")
+    page.locator(".mm-tabs button").nth(1).click()
+    page.wait_for_timeout(500)
+    page.wait_for_selector(".mm-table, .mm-games p")
+    assert f"#{game_id}" not in page.locator(".mm-games").inner_text()
+    # Online games have no delete button.
+    page.locator(".mm-tabs button").nth(0).click()
+    page.wait_for_timeout(500)
+    assert page.locator(".mm-delete").count() == 0

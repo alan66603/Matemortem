@@ -313,6 +313,26 @@ def find_game_id(conn: sqlite3.Connection, content_key: str) -> int | None:
     return row["id"] if row else None
 
 
+class NotDeletableError(Exception):
+    """Only games played on the free board can be deleted (for now)."""
+
+
+def delete_game(conn: sqlite3.Connection, game_id: int) -> bool:
+    """Delete a local game with its moves; False if there is no such game.
+
+    Safe while the worker analyzes it: the worker's next write fails and
+    is recorded against a game that no longer exists.
+    """
+    row = get_game(conn, game_id)
+    if row is None:
+        return False
+    if row["source"] not in LOCAL_SOURCES:
+        raise NotDeletableError("only local games can be deleted")
+    with conn:
+        conn.execute("DELETE FROM games WHERE id = ?", (game_id,))
+    return True
+
+
 def set_favorite(conn: sqlite3.Connection, game_id: int, favorite: bool) -> bool:
     """Star or unstar a game; False if there is no such game."""
     with conn:

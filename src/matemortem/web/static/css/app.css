@@ -455,3 +455,7 @@ h1 { font-size: 1.3rem; margin: 0; }
 .mm-review-title h1 .mm-star { font-size: 1em; }
 .mm-mistake-chips:has(.mm-side-mistakes) { flex-direction: column; align-items: stretch; max-height: 160px; }
 .mm-side-mistakes { gap: 6px; flex-wrap: wrap; }
+.mm-delete { border: 0; background: none; cursor: pointer; color: var(--muted); padding: 0 6px; }
+.mm-delete:hover { color: #c62828; }
+.mm-table .delete-cell { width: 1%; }
+.mm-delete-game { margin-left: auto; font-size: 0.6em; }

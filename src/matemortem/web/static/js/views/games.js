@@ -59,6 +59,13 @@ export function paintStar(button, on) {
   button.title = t(on ? "games.unfavorite" : "games.favorite");
 }
 
+/** Ask, then delete a local game. Resolves true if it was deleted. */
+export async function confirmDelete(g) {
+  if (!confirm(t("games.delete_confirm", { id: g.id }))) return false;
+  await api.delete(`/api/games/${g.id}`);
+  return true;
+}
+
 export function starButton(on, onclick) {
   const b = h("button", { class: "mm-star", onclick });
   paintStar(b, on);
@@ -189,6 +196,32 @@ export function gamesView() {
         h("td", { class: `col-optional outcome-${g.outcome}` }, g.result && g.result !== "*" ? g.result : t("games.result.unfinished")),
         h("td", {}, h("span", { class: `mm-state ${g.status}` }, t(`games.status.${g.status}`))),
         h("td", { class: "num" }, g.status === "done" ? mistakesLabel(g) : ""),
+        h(
+          "td",
+          { class: "delete-cell" },
+          isLocal(g)
+            ? h(
+                "button",
+                {
+                  class: "mm-delete",
+                  title: t("games.delete"),
+                  "aria-label": t("games.delete"),
+                  onclick: async (e) => {
+                    e.stopPropagation();
+                    try {
+                      if (await confirmDelete(g)) {
+                        lastSignature = "";
+                        load();
+                      }
+                    } catch (err) {
+                      alert(err.message);
+                    }
+                  },
+                },
+                "✕",
+              )
+            : null,
+        ),
       );
     });
     clear(list).append(
@@ -206,6 +239,7 @@ export function gamesView() {
             ["date", "players", "result", "status", "mistakes"].map((c) =>
               h("th", { class: c === "date" || c === "result" ? "col-optional" : null }, t(`games.col.${c}`)),
             ),
+            h("th", {}),
           ),
         ),
         h("tbody", {}, rows),

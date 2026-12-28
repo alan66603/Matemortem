@@ -272,6 +272,16 @@ def create_app(
         rows = db.query_games(conn, group=group, result=result, sort=sort, query=q)
         return [_game_dict(r) for r in rows]
 
+    @app.delete("/api/games/{game_id}")
+    def delete_game(game_id: int, conn: Conn) -> dict[str, bool]:
+        try:
+            found = db.delete_game(conn, game_id)
+        except db.NotDeletableError as e:
+            raise HTTPException(403, str(e)) from None
+        if not found:
+            raise HTTPException(404, "no such game")
+        return {"deleted": True}
+
     @app.put("/api/games/{game_id}/favorite")
     def favorite(game_id: int, body: FavoriteIn, conn: Conn) -> dict[str, bool]:
         if not db.set_favorite(conn, game_id, body.favorite):
