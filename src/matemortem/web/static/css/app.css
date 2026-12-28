@@ -86,18 +86,32 @@ button, input, select, textarea { font: inherit; color: inherit; }
   font-size: 0.9em;
   color: var(--muted);
 }
-.mm-gear {
+.mm-icon-btn {
   display: grid;
   place-items: center;
   width: 36px;
   height: 36px;
   flex: none;
+  padding: 0;
+  border: 0;
   border-radius: 50%;
+  background: none;
   color: var(--muted);
+  cursor: pointer;
 }
-.mm-gear svg { width: 22px; height: 22px; fill: currentColor; }
-.mm-gear:hover { color: var(--ink); background: color-mix(in srgb, var(--line) 60%, transparent); }
-.mm-gear.active { color: var(--accent-ink); background: var(--accent); }
+.mm-icon-btn svg { width: 22px; height: 22px; fill: currentColor; }
+.mm-icon-btn:hover { color: var(--ink); background: color-mix(in srgb, var(--line) 60%, transparent); }
+.mm-icon-btn:disabled { cursor: default; }
+.mm-icon-btn.active { color: var(--accent-ink); background: var(--accent); }
+.mm-gear svg { width: 28px; height: 28px; }
+.mm-gear-teeth { transform-box: view-box; transform-origin: 12px 12px; }
+.mm-gear:hover .mm-gear-teeth { animation: mm-spin 0.45s ease-in-out; }
+.mm-fetch.busy { color: var(--accent); }
+.mm-fetch.busy svg { animation: mm-spin 1s linear infinite; }
+@keyframes mm-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .mm-gear:hover .mm-gear-teeth, .mm-fetch.busy svg { animation: none; }
+}
 .mm-main { padding: var(--main-pad) 20px; max-width: 1800px; margin: 0 auto; }
 
 .mm-btn {

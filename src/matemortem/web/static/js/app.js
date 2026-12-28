@@ -26,22 +26,86 @@ const NAV = [
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-// Gear outline: a ring with eight teeth, drawn here so no icon font is needed.
+function svgEl(tag, attrs) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
+}
+
+// A gear whose hole holds a pawn. Only the teeth turn on hover, so the pawn
+// stays upright. Drawn here so no icon font is needed.
 function gearIcon() {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS(SVG_NS, "path");
+  const svg = svgEl("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+  const at = (a, r) => `${(12 + r * Math.cos(a)).toFixed(2)} ${(12 + r * Math.sin(a)).toFixed(2)}`;
   const teeth = [];
   for (let i = 0; i < 8; i += 1) {
     const a = (i * Math.PI) / 4;
-    const at = (r, da) => `${(12 + r * Math.cos(a + da)).toFixed(2)} ${(12 + r * Math.sin(a + da)).toFixed(2)}`;
-    teeth.push(`${i === 0 ? "M" : "L"}${at(7.6, -0.42)} L${at(10.6, -0.24)} L${at(10.6, 0.24)} L${at(7.6, 0.42)}`);
+    teeth.push(`${i === 0 ? "M" : "L"}${at(a - 0.38, 8.9)} L${at(a - 0.23, 11.6)} L${at(a + 0.23, 11.6)} L${at(a + 0.38, 8.9)}`);
   }
-  path.setAttribute("d", `${teeth.join(" ")} Z M15.2 12 A3.2 3.2 0 1 0 8.8 12 A3.2 3.2 0 1 0 15.2 12 Z`);
-  path.setAttribute("fill-rule", "evenodd");
-  svg.append(path);
+  const ring = `${teeth.join(" ")} Z M18.7 12 A6.7 6.7 0 1 0 5.3 12 A6.7 6.7 0 1 0 18.7 12 Z`;
+  svg.append(
+    svgEl("path", { class: "mm-gear-teeth", d: ring, "fill-rule": "evenodd" }),
+    // Pawn: head, a body that widens downwards, and a base.
+    svgEl("path", {
+      d:
+        "M14.1 8.6 A2.1 2.1 0 1 0 9.9 8.6 A2.1 2.1 0 1 0 14.1 8.6 Z " +
+        "M10.5 11.1 H13.5 L14.8 15 H9.2 Z " +
+        "M8.7 15.3 H15.3 V17 H8.7 Z",
+    }),
+  );
   return svg;
+}
+
+// Two arrows chasing each other round a circle.
+function syncIcon() {
+  const svg = svgEl("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+  svg.append(
+    svgEl("path", {
+      d: "M19.5 12 A7.5 7.5 0 0 0 6.2 7.2 M4.5 12 A7.5 7.5 0 0 0 17.8 16.8",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "2.2",
+      "stroke-linecap": "round",
+    }),
+    svgEl("path", { d: "M3.6 4.4 L9.2 5 L5.2 9.4 Z M20.4 19.6 L14.8 19 L18.8 14.6 Z" }),
+  );
+  return svg;
+}
+
+// A short note in the status line, e.g. the result of a fetch.
+let note = null; // { text, error, until }
+let fetchWasRunning = false;
+
+function showNote(text, error = false, ms = 8000) {
+  note = { text, error, until: Date.now() + ms };
+  renderHeader();
+}
+
+async function startFetch() {
+  try {
+    await api.post("/api/fetch", { everything: false });
+    fetchWasRunning = true;
+    if (appState.status) appState.status.fetch.running = true;
+    renderHeader();
+  } catch (e) {
+    if (e.status === 400) {
+      location.hash = "#/settings";
+      showNote(t("games.need_username"), true);
+    } else if (e.status === 409) {
+      renderHeader(); // already running
+    } else {
+      showNote(e.message, true);
+    }
+  }
+}
+
+function watchFetch(status) {
+  const f = status.fetch;
+  if (fetchWasRunning && !f.running) {
+    if (f.error) showNote(f.error, true);
+    else if (f.report) showNote(t("games.fetch_done", { added: f.report.added, dupes: f.report.duplicates }));
+  }
+  fetchWasRunning = f.running;
 }
 
 let current = null; // { el, destroy? }
@@ -49,35 +113,44 @@ const header = h("header", { class: "mm-header" });
 const main = h("main", { class: "mm-main" });
 document.getElementById("app").replaceChildren(header, main);
 
+// Built once and updated in place: re-creating the icons every poll would
+// restart their animations.
+const nav = h("nav", { class: "mm-nav" });
+const statusSlot = h("span", { class: "mm-status", id: "mm-status" });
+const fetchBtn = h("button", { class: "mm-icon-btn mm-fetch", onclick: startFetch }, syncIcon());
+const gearLink = h("a", { href: "#/settings", class: "mm-icon-btn mm-gear" }, gearIcon());
+header.append(h("span", { class: "mm-brand" }, "Matemortem"), nav, statusSlot, fetchBtn, gearLink);
+
 function renderHeader() {
   const hash = location.hash || "#/games";
   const due = appState.status?.drills?.due ?? 0;
-  clear(header).append(
-    h("span", { class: "mm-brand" }, "Matemortem"),
-    h(
-      "nav",
-      { class: "mm-nav" },
-      NAV.map(([href, key]) =>
-        h(
-          "a",
-          { href, class: hash.startsWith(href) ? "active" : "" },
-          t(key),
-          key === "nav.drills" && due > 0 ? h("span", { class: "count" }, due) : null,
-        ),
+  const fetching = Boolean(appState.status?.fetch?.running);
+  clear(nav).append(
+    ...NAV.map(([href, key]) =>
+      h(
+        "a",
+        { href, class: hash.startsWith(href) ? "active" : "" },
+        t(key),
+        key === "nav.drills" && due > 0 ? h("span", { class: "count" }, due) : null,
       ),
     ),
-    h("span", { class: "mm-status", id: "mm-status", title: statusText() }, statusText()),
-    h(
-      "a",
-      {
-        href: "#/settings",
-        class: `mm-gear ${hash.startsWith("#/settings") ? "active" : ""}`,
-        title: t("nav.settings"),
-        "aria-label": t("nav.settings"),
-      },
-      gearIcon(),
-    ),
   );
+  updateStatusLine();
+  fetchBtn.classList.toggle("busy", fetching);
+  fetchBtn.disabled = fetching;
+  fetchBtn.title = fetching ? t("status.fetching", { user: appState.status.fetch.username }) : t("games.fetch");
+  fetchBtn.setAttribute("aria-label", t("games.fetch"));
+  gearLink.classList.toggle("active", hash.startsWith("#/settings"));
+  gearLink.title = t("nav.settings");
+  gearLink.setAttribute("aria-label", t("nav.settings"));
+}
+
+function updateStatusLine() {
+  if (note && Date.now() > note.until) note = null;
+  const text = note ? note.text : statusText();
+  statusSlot.textContent = text;
+  statusSlot.title = text;
+  statusSlot.classList.toggle("mm-error", Boolean(note?.error));
 }
 
 function statusText() {
@@ -98,6 +171,7 @@ async function pollStatus() {
   try {
     const status = await api.get("/api/status");
     appState.status = status;
+    watchFetch(status);
     renderHeader();
     publishStatus(status);
   } catch {
