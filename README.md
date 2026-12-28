@@ -8,8 +8,9 @@ Other tools also fetch games and run Stockfish. Matemortem focuses on
 classifying mistakes, with tests that pin each category to real games. It
 puts missed and allowed mates in one first.
 
-**Status:** phase 1 is done: the analysis core and a command-line tool. A
-GUI, game fetching from Chess.com and an MCP server for Claude are planned.
+**Status:** phases 1 and 2 are done. Matemortem can analyze games,
+fetch them from Chess.com, store them in SQLite and analyze them in the
+background. A GUI and an MCP server for Claude are planned.
 
 ## Mistake categories
 
@@ -61,9 +62,46 @@ If `STOCKFISH_PATH` is not set, Matemortem looks for `stockfish` on your
 
 ## Usage
 
+### Keep your games in a database
+
+```sh
+uv run matemortem config set username your_name
+uv run matemortem fetch              # last 3 months the first time, then only new games
+uv run matemortem fetch --all        # whole history
+uv run matemortem import games.pgn   # a PGN file, may hold several games
+uv run matemortem import -           # paste PGN, then end with Ctrl-D (Ctrl-Z Enter on Windows)
+uv run matemortem worker             # analyze everything waiting in the queue
+uv run matemortem games              # list games: id, date, status, your side, mistakes
+uv run matemortem show 12            # mistakes in game 12
+```
+
+Matemortem fetches games through Chess.com's public API with your
+username only. It never asks for a login. Requests are sent one at a
+time, and months already fetched are checked with their ETag. The API can
+lag up to about 12 hours, so use `import` for a game you just played.
+Matemortem keeps standard chess only, and it recognizes a game that was
+both fetched and pasted as the same game.
+
+Requests to Chess.com carry the User-Agent `Matemortem/<version>`. To add
+contact details, as Chess.com suggests, run
+`matemortem config set contact <how to reach you>`.
+
+`worker` saves each move as soon as it is analyzed. If you stop it with
+Ctrl-C, the unfinished game goes back to the queue. Run
+`worker --retry-failed` to retry games that failed, and
+`worker --reanalyze ID ...` to analyze games again, for example after
+changing `--depth`.
+
+By default the database is stored in your user data folder
+(`%LOCALAPPDATA%\Matemortem\matemortem.db` on Windows,
+`~/.local/share/Matemortem/matemortem.db` on Linux). Set `MATEMORTEM_DB`
+or pass `--db` to use another file.
+
+### Analyze a single PGN without storing it
+
 ```sh
 uv run matemortem analyze game.pgn --color black
-uv run matemortem analyze game.pgn --player your_name   # use the PGN's White/Black tags
+uv run matemortem analyze game.pgn --player your_name          # use the PGN's White/Black tags
 uv run matemortem analyze game.pgn --color white --no-engine   # mate-in-1 checks only
 ```
 
@@ -76,9 +114,10 @@ Analyzing as Black, depth 18
 2 mistake(s)
 ```
 
-Scores are from White's point of view. Add `--all` to print every move,
-`--depth` to change the search depth, and `--threshold` to change the win
-chance drop that counts as a mistake.
+Scores are from White's point of view. `analyze` and `worker` take
+`--depth` to change the search depth, `--threshold` to change the win
+chance drop that counts as a mistake, and `--no-engine`. `analyze --all`
+prints every move.
 
 ## Tests
 
@@ -87,10 +126,12 @@ uv run pytest
 ```
 
 The test games in `tests/fixtures/` are real games with the opponents'
-names removed. Tests marked `engine` need Stockfish and are skipped when
-none is found. They check only that a mistake is flagged and its rough
-category, not exact scores, because scores change between Stockfish
-versions. CI runs every test, engine tests included, on Ubuntu and Windows.
+names removed. Tests never touch the network: the Chess.com client runs
+against a fake API that mimics real responses. Tests marked `engine` need
+Stockfish and are skipped when none is found. They check only that a
+mistake is flagged and its rough category, not exact scores, because
+scores change between Stockfish versions. CI runs every test, engine
+tests included, on Ubuntu and Windows.
 
 ## License
 
