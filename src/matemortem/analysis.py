@@ -35,6 +35,9 @@ class Thresholds:
     short_mate: int = 3
 
 
+DEFAULT_THRESHOLDS = Thresholds()
+
+
 @dataclass(frozen=True)
 class PositionInfo:
     evaluation: Evaluation | None
@@ -122,7 +125,7 @@ def classify(
     board_before: chess.Board,
     before: PositionInfo,
     after: PositionInfo,
-    thresholds: Thresholds = Thresholds(),
+    thresholds: Thresholds = DEFAULT_THRESHOLDS,
 ) -> Category | None:
     """Assign categories 3-7 to a move. Categories 1-2 are handled earlier."""
     if before.evaluation is None or after.evaluation is None:
@@ -180,7 +183,7 @@ def iter_analysis(
     engine: chess.engine.SimpleEngine | None,
     *,
     limit: chess.engine.Limit = DEFAULT_LIMIT,
-    thresholds: Thresholds = Thresholds(),
+    thresholds: Thresholds = DEFAULT_THRESHOLDS,
 ) -> Iterator[MoveAnalysis]:
     """Analyze the mainline move by move, yielding each result as it is ready.
 
@@ -226,7 +229,7 @@ def analyze_game(
     engine: chess.engine.SimpleEngine | None,
     *,
     limit: chess.engine.Limit = DEFAULT_LIMIT,
-    thresholds: Thresholds = Thresholds(),
+    thresholds: Thresholds = DEFAULT_THRESHOLDS,
 ) -> GameAnalysis:
     result = GameAnalysis(color)
     result.moves.extend(iter_analysis(game, color, engine, limit=limit, thresholds=thresholds))
