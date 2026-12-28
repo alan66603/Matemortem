@@ -1,0 +1,36 @@
+[project]
+name = "matemortem"
+version = "0.1.0"
+description = "Local chess game review and mistake-drill trainer"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+requires-python = ">=3.10"
+dependencies = [
+    "chess>=1.10",
+]
+
+[project.scripts]
+matemortem = "matemortem.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "engine: needs a Stockfish binary (set STOCKFISH_PATH); skipped otherwise",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

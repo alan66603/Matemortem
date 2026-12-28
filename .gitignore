@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# Local data
+*.db
+*.db-journal
+*.sqlite3
+
+# Stockfish binaries
+stockfish*
+!src/**/stockfish*.py
+*.exe
