@@ -308,6 +308,23 @@ h1 { font-size: 1.3rem; margin: 0; font-weight: 600; }
 .cat-missed_tactic { --cat: var(--cat-tactic); }
 .cat-other_mistake { --cat: var(--cat-other); }
 .mm-marker[class*="cat-"] { background: var(--cat); }
+
+/* --- move grades (free board) --------------------------------------------------- */
+
+.grade-best { --grade: #1f8a5b; }
+.grade-good { --grade: #5b8f6a; }
+.grade-inaccuracy { --grade: #b8901a; }
+.grade-mistake { --grade: #d4711f; }
+.grade-blunder { --grade: #c2302d; }
+.mm-marker.mm-grade { background: var(--grade); }
+.mm-grade-name { color: var(--grade); font-weight: 700; }
+.mm-move-grade { color: var(--grade); font-weight: 700; margin-left: 1px; }
+[data-bs-theme=dark] .grade-good { --grade: #73a982; }
+[data-bs-theme=dark] .grade-inaccuracy { --grade: #d4ab35; }
+[data-bs-theme=dark] .grade-mistake { --grade: #e8873a; }
+[data-bs-theme=dark] .grade-blunder { --grade: #e2504c; }
+[data-bs-theme=dark] .grade-best { --grade: #3aa874; }
+
 .mm-chip { --bs-badge-font-weight: 600; background: var(--cat, var(--cat-other)); color: #fff; }
 button.mm-chip { border: 0; cursor: pointer; }
 button.mm-chip:hover { filter: brightness(1.1); }

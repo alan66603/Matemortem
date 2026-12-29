@@ -242,3 +242,60 @@ def test_broken_modules_show_a_hint_not_a_blank_page(server, page):
     page.goto(server)
     page.wait_for_selector(".alert-warning", timeout=10000)
     assert "Ctrl+F5" in page.locator(".alert-warning").inner_text()
+
+
+def test_free_board_grades_each_move(server, page):
+    import json
+
+    calls = []
+
+    def grade(route):
+        body = json.loads(route.request.post_data)
+        calls.append(body["uci"])
+        if body["uci"] == "e2e4":
+            reply = {
+                "grade": "best",
+                "drop": 0.0,
+                "san": "e4",
+                "best_uci": "e2e4",
+                "best_pv": ["e4", "e5"],
+            }
+        else:
+            reply = {
+                "grade": "blunder",
+                "drop": 41.5,
+                "san": "f6",
+                "best_uci": "e7e5",
+                "best_pv": ["e5", "Nf3"],
+            }
+        reply.update(eval_before="+0.30", eval_after="+4.10", white_win=90.0)
+        route.fulfill(json=reply)
+
+    page.route("**/api/engine/grade", grade)
+    page.goto(server + "#/free")
+    page.wait_for_selector(".mm-free-side .mm-prompt")
+    page.get_by_role("button", name="New game").click()
+    _drag(page, ".mm-free-board", "e2", "e4")
+    page.wait_for_selector(".mm-marker.grade-best")
+    _drag(page, ".mm-free-board", "f7", "f6")
+    marker = page.wait_for_selector(".mm-marker.grade-blunder")
+    assert marker.inner_text() == "??"
+    line = page.locator(".mm-grade-line").inner_text()
+    assert "1... f6" in line and "Blunder" in line and "−42%" in line and "Best was e5" in line
+    assert page.locator(".mm-moves-text").inner_text() == "1. e4★ f6??"
+    assert page.locator(".mm-arrow.best").count() == 1
+    assert calls == ["e2e4", "f7f6"]
+
+    # Grades come back with the game, without asking the engine again.
+    page.reload()
+    page.wait_for_selector(".mm-marker.grade-blunder")
+    assert calls == ["e2e4", "f7f6"]
+
+    # Switched off, the marks go away; a take-back drops the grade of that move.
+    page.locator("#mm-grade-on").uncheck()
+    assert page.locator(".mm-marker").count() == 0
+    assert page.locator(".mm-moves-text").inner_text() == "1. e4 f6"
+    page.locator("#mm-grade-on").check()
+    page.get_by_role("button", name="Take back").click()
+    page.wait_for_selector(".mm-marker.grade-best")
+    assert page.locator(".mm-moves-text").inner_text() == "1. e4★"

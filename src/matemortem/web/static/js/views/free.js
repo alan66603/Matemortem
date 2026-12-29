@@ -11,6 +11,11 @@ import { validateFen } from "/static/vendor/chess.js";
 const PIECES = ["K", "Q", "R", "B", "N", "P"];
 const EMPTY_FEN = "8/8/8/8/8/8/8/8 w - - 0 1";
 const SAVE_KEY = "mm-free";
+const GRADE_KEY = "mm-free-grade";
+const GRADES = ["best", "good", "inaccuracy", "mistake", "blunder"];
+const GRADE_GLYPH = { best: "★", good: "✓", inaccuracy: "?!", mistake: "?", blunder: "??" };
+// Grades that come with "the best move was ...".
+const BAD_GRADES = new Set(["inaccuracy", "mistake", "blunder"]);
 
 function newUid() {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -23,7 +28,13 @@ function loadSaved() {
     if (!saved || typeof saved.startFen !== "string" || !Array.isArray(saved.moves)) return null;
     const chess = new Chess(saved.startFen);
     for (const san of saved.moves) chess.move(san);
+    const history = chess.history();
+    // A grade is kept only if it still belongs to the move at its place.
+    const grades = (Array.isArray(saved.grades) ? saved.grades : [])
+      .slice(0, history.length)
+      .map((g, i) => (g && GRADES.includes(g.grade) && g.san === history[i] ? g : null));
     return {
+      grades,
       chess,
       startFen: saved.startFen,
       uid: typeof saved.uid === "string" && saved.uid ? saved.uid : newUid(),
@@ -97,8 +108,17 @@ export function freeView() {
   let setupTurn = "w";
   let token = 0; // ignore engine replies from an older position
   let uid = newUid(); // names this game when it is sent for analysis
+  // grades[i] is the engine's verdict on move i (index into chess.history()),
+  // or null while it is not known.
+  let grades = [];
+  let gradeOn = localStorage.getItem(GRADE_KEY) !== "off";
+  let gradeGen = 0; // bumped whenever the move list is cut, to drop stale grades
+  let grading = false;
+  let gradeError = null;
+  let gradeLineEl = null;
+  let movesEl = null;
   const saved = loadSaved();
-  if (saved) ({ chess, startFen, mode, userColor, uid } = saved);
+  if (saved) ({ chess, startFen, mode, userColor, uid, grades } = saved);
 
   const boardHolder = h("div", { class: "mm-free-board" });
   const side = h("div", { class: "mm-free-side card card-body d-flex flex-column gap-3" });
@@ -118,6 +138,7 @@ export function freeView() {
         mode: mode === "setup" ? "analysis" : mode,
         userColor,
         orientation: board.orientation,
+        grades: grades.slice(0, chess.history().length),
       }),
     );
   }
@@ -139,6 +160,7 @@ export function freeView() {
     const canMove = !over && !thinking && (mode === "analysis" || chess.turn() === userColor);
     board.setMovable(canMove ? chess.turn() : null, canMove ? legalDests(chess) : new Map());
     renderSide();
+    paintGrades();
     save();
   }
 
@@ -153,6 +175,7 @@ export function freeView() {
       const mv = chess.move({ from: r.uci.slice(0, 2), to: r.uci.slice(2, 4), promotion: r.uci[4] });
       thinking = false;
       refreshBoard({ from: mv.from, to: mv.to });
+      gradeMissing();
     } catch (e) {
       thinking = false;
       refreshBoard(lastMoveOf(chess));
@@ -171,6 +194,108 @@ export function freeView() {
     if (!done) return;
     refreshBoard({ from: done.from, to: done.to });
     engineTurn();
+    gradeError = null; // try again after a failure
+    gradeMissing();
+  }
+
+  // --- move grades --------------------------------------------------------------
+
+  const startTurn = () => startFen.split(" ")[1];
+
+  /** "12." or "12..." for move i of the game. */
+  function moveLabel(i) {
+    const [, turn, , , , fullmove] = startFen.split(" ");
+    const ply = i + (turn === "w" ? 0 : 1);
+    return `${Number(fullmove) + Math.floor(ply / 2)}${ply % 2 ? "..." : "."}`;
+  }
+
+  /** The colour that played move i. */
+  function colorOf(i) {
+    return (i % 2 === 0) === (startTurn() === "w") ? "w" : "b";
+  }
+
+  /** Moves worth grading: all of them, or only yours against the engine. */
+  function gradable(i) {
+    return mode === "analysis" || (mode === "engine" && colorOf(i) === userColor);
+  }
+
+  /** Forget grades past the current move list (after a take-back or a new game). */
+  function cutGrades() {
+    gradeGen += 1;
+    grading = false;
+    gradeError = null;
+    grades = grades.slice(0, chess.history().length);
+  }
+
+  // Grade the moves that have no grade yet, one at a time, newest last.
+  async function gradeMissing() {
+    if (!gradeOn || grading || gradeError) return;
+    const gen = gradeGen;
+    grading = true;
+    try {
+      for (;;) {
+        const hist = chess.history({ verbose: true });
+        const i = hist.findIndex((mv, j) => !grades[j] && gradable(j));
+        if (i < 0 || !gradeOn) break;
+        paintGrades();
+        const mv = hist[i];
+        const r = await api.post("/api/engine/grade", { fen: mv.before, uci: mv.from + mv.to + (mv.promotion || "") });
+        if (gen !== gradeGen) return; // the moves changed under us
+        grades[i] = { ...r, fen: mv.before };
+        save();
+        paintGrades();
+      }
+    } catch (e) {
+      if (gen !== gradeGen) return;
+      gradeError = e.status === 503 ? t("drills.need_engine") : e.message;
+    }
+    grading = false;
+    paintGrades();
+  }
+
+  /** The newest graded move that is worth showing, as [index, grade]. */
+  function latestGrade() {
+    for (let i = chess.history().length - 1; i >= 0; i -= 1) {
+      if (gradable(i)) return [i, grades[i]];
+    }
+    return [-1, null];
+  }
+
+  // Badge on the board, arrow to the better move, the summary line and the
+  // glyphs in the move list.
+  function paintGrades() {
+    if (mode === "setup") return;
+    const hist = chess.history({ verbose: true });
+    const [i, g] = gradeOn ? latestGrade() : [-1, null];
+    const last = hist.length - 1;
+    const markers = [];
+    // On the board only while the piece stands where it went: against the
+    // engine its reply may have taken it.
+    if (g && (i === last || (i === last - 1 && hist[last].to !== hist[i].to))) {
+      markers.push({ square: hist[i].to, text: GRADE_GLYPH[g.grade], kind: `mm-grade grade-${g.grade}`, title: t(`grade.${g.grade}`) });
+    }
+    board.setMarkers(markers);
+    if (g && i === last && BAD_GRADES.has(g.grade) && g.best_uci) {
+      board.setArrows([{ from: g.best_uci.slice(0, 2), to: g.best_uci.slice(2, 4), kind: "best" }]);
+    }
+    if (gradeLineEl) clear(gradeLineEl).append(...gradeLine(i, g));
+    if (movesEl) clear(movesEl).append(...moveListItems());
+  }
+
+  function gradeLine(i, g) {
+    if (!gradeOn) return [];
+    if (gradeError) return [h("span", { class: "text-danger" }, gradeError)];
+    if (i < 0) return [];
+    if (!g) return [h("span", { class: "text-body-secondary" }, t("free.grading"))];
+    const parts = [
+      `${moveLabel(i)} ${g.san} `,
+      h("span", { class: `mm-grade-name grade-${g.grade}` }, `${GRADE_GLYPH[g.grade]} ${t(`grade.${g.grade}`)}`),
+    ];
+    if (g.drop >= 1) parts.push(t("free.grade_drop", { drop: Math.round(g.drop) }));
+    if (BAD_GRADES.has(g.grade) && g.best_pv.length) {
+      parts.push(h("br"), h("small", { class: "text-body-secondary" }, t("free.grade_best", { best: g.best_pv[0], pv: g.best_pv.join(" ") })));
+    }
+    return parts;
   }
 
   function newGame(fen = undefined) {
@@ -179,6 +304,7 @@ export function freeView() {
     chess = new Chess(fen);
     startFen = chess.fen();
     uid = newUid();
+    cutGrades();
     board.setOrientation(mode === "engine" && userColor === "b" ? "black" : board.orientation);
     refreshBoard();
     engineTurn();
@@ -190,7 +316,9 @@ export function freeView() {
     chess.undo();
     // Against the engine, take back its reply too so it is your move again.
     if (mode === "engine" && chess.turn() !== userColor) chess.undo();
+    cutGrades();
     refreshBoard(lastMoveOf(chess));
+    gradeMissing();
   }
 
   async function analyze(out) {
@@ -222,18 +350,40 @@ export function freeView() {
     }
   }
 
-  function moveListText() {
-    const [, turn, , , , fullmove] = startFen.split(" ");
-    let number = Number(fullmove);
-    let white = turn === "w";
-    const parts = [];
+  function moveListItems() {
+    const items = [];
     chess.history().forEach((san, i) => {
-      if (white) parts.push(`${number}. ${san}`);
-      else parts.push(i === 0 ? `${number}... ${san}` : san);
-      if (!white) number += 1;
-      white = !white;
+      const white = colorOf(i) === "w";
+      if (white || i === 0) items.push(`${moveLabel(i)} `);
+      const g = gradeOn ? grades[i] : null;
+      const glyph = g && g.grade !== "good" ? h("span", { class: `mm-move-grade grade-${g.grade}`, title: t(`grade.${g.grade}`) }, GRADE_GLYPH[g.grade]) : null;
+      items.push(h("span", { class: "mm-move-san" }, san, glyph), " ");
     });
-    return parts.join(" ");
+    return items;
+  }
+
+  function gradeSwitch() {
+    const input = h("input", {
+      type: "checkbox",
+      class: "form-check-input",
+      id: "mm-grade-on",
+      role: "switch",
+      checked: gradeOn,
+      onchange: (e) => {
+        gradeOn = e.target.checked;
+        localStorage.setItem(GRADE_KEY, gradeOn ? "on" : "off");
+        gradeError = null;
+        board.setArrows([]);
+        paintGrades();
+        gradeMissing();
+      },
+    });
+    return h(
+      "div",
+      { class: "form-check form-switch mb-0" },
+      input,
+      h("label", { class: "form-check-label", for: "mm-grade-on" }, t("free.grade_toggle")),
+    );
   }
 
   function renderTabs() {
@@ -370,8 +520,10 @@ export function freeView() {
           ? h("button", { type: "button", class: "btn btn-outline-primary", onclick: () => analyze(analysisOut) }, t("free.analyze"))
           : null,
       ),
+      gradeSwitch(),
+      (gradeLineEl = h("p", { class: "mm-line mm-grade-line mb-0" })),
       analysisOut,
-      h("div", { class: "mm-line mm-moves-text" }, moveListText()),
+      (movesEl = h("div", { class: "mm-line mm-moves-text" })),
       exportRow(analysisOut),
       fenRow(),
     );
@@ -381,6 +533,8 @@ export function freeView() {
   // --- setup ----------------------------------------------------------------
 
   function renderSetupSide() {
+    gradeLineEl = movesEl = null;
+    board.setMarkers([]);
     const tool = (code) =>
       h("button", {
         type: "button",
@@ -469,11 +623,13 @@ export function freeView() {
     }
     refreshBoard(lastMoveOf(chess));
     engineTurn();
+    gradeMissing();
   }
 
   renderTabs();
   refreshBoard(lastMoveOf(chess));
   engineTurn(); // the engine may have been about to move when we left
+  gradeMissing();
   const el = h(
     "section",
     { class: "mm-free mm-view" },
@@ -488,6 +644,7 @@ export function freeView() {
     el,
     destroy() {
       token += 1;
+      gradeGen += 1;
       board.destroy();
     },
   };
