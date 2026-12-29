@@ -8,10 +8,11 @@ Other tools also fetch games and run Stockfish. Matemortem focuses on
 classifying mistakes, with tests that pin each category to real games. It
 puts missed and allowed mates in one first.
 
-**Status:** phases 1 to 3 are done. Matemortem fetches games from
+**Status:** phases 1 to 4 are done. Matemortem fetches games from
 Chess.com or pasted PGN and analyzes them in the background. A local GUI
 has three modes: review, drills built from your own mistakes, and a free
-board. An MCP server for Claude is next.
+board. An [MCP server](#mcp-server-for-claude) lets Claude read your
+analyzed games and weaknesses and write comments that the GUI shows.
 
 ## Mistake categories
 
@@ -37,8 +38,9 @@ centipawns stops small swings in already-won positions from being flagged.
 
 ## Install
 
-You need [uv](https://docs.astral.sh/uv/) and a
-[Stockfish](https://stockfishchess.org/download/) binary.
+You need [uv](https://docs.astral.sh/uv/) (it fetches Python 3.11 or newer
+if you do not have it) and a [Stockfish](https://stockfishchess.org/download/)
+binary.
 
 ```sh
 git clone https://github.com/alan66603/Matemortem.git
@@ -118,8 +120,8 @@ the mover's chance of winning: ★ best (the engine's first choice), ✓ good
 or more). The mistake step is the same 20% that makes a drill in an
 analyzed game. Unless the move was the best, a line names the best move and
 its continuation; for anything worse than good an arrow shows it too. Against
-the engine, **Show the best move** gives a hint for your own move. Grades are saved with the game; the **Grade every move** switch
-turns them off.
+the engine, the light-bulb button gives a hint for your own move. Grades are
+saved with the game; the **Grade every move** switch turns them off.
 
 ## Command line
 
@@ -179,6 +181,68 @@ Scores are from White's point of view. `analyze` and `worker` take
 `--depth` to change the search depth, `--threshold` to change the win
 chance drop that counts as a mistake, and `--no-engine`. `analyze --all`
 prints every move.
+
+## MCP server for Claude
+
+`matemortem mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io)
+server over stdio, so Claude can review your games with you. Matemortem's
+rule holds here too: the program works out every fact (legal moves,
+evaluations, mistake categories, mates in one), and Claude only explains
+them. Claude is told not to read positions from a FEN itself, because
+language models misread boards.
+
+| Tool | What it gives Claude |
+|---|---|
+| `list_games` | Your games, filtered and searched as in the GUI |
+| `get_game` | One game's review: your mistakes with evaluations, the best line and the opponent's best reply, and saved comments (every move with `all_moves`) |
+| `weakness_stats` | Mistakes by category, game phase (per 100 moves), month and time control; drill accuracy and the most-missed drills |
+| `get_drills` | Drills with their recent answers |
+| `describe_position` | Exact facts about a position: legal moves, checks, captures, mates in one, the opponent's mate threats, material, loose pieces |
+| `evaluate` | Stockfish's view of a position, or of one move from it ("what if I had played X?"), graded like the free board |
+| `save_comment` / `delete_comment` | Claude's comment on a game or a move, shown in the GUI's review and after the drill made from that move |
+
+Comments are the only thing Claude can write: it cannot change or delete
+games, analysis or drills. A new comment on the same game or move replaces
+the old one. Two prompts, `review_game` and `weakness_report`, start the
+common requests. The server opens the same database as the GUI, and both
+can run at once.
+
+### Claude Code
+
+From the Matemortem folder, add the server for all your projects:
+
+```sh
+claude mcp add matemortem --scope user -- uv run --directory "$PWD" matemortem mcp
+```
+
+Then ask Claude, for example, "review my last loss in Matemortem" or "what
+are my biggest weaknesses this month?". Run `/mcp` in Claude Code to check
+that the server is connected.
+
+`evaluate` uses the same Stockfish as the GUI (the `stockfish` setting, then
+`STOCKFISH_PATH`, then `PATH`). Without Stockfish everything else still
+works; add `--no-engine` after `mcp` to turn `evaluate` off. To use another
+database, put `--db path/to/file.db` before `mcp`.
+
+### Claude Desktop
+
+Add this to `claude_desktop_config.json` (Settings, Developer, Edit Config),
+with your own path to the Matemortem folder, then restart Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "matemortem": {
+      "command": "uv",
+      "args": ["run", "--directory", "C:\\path\\to\\Matemortem", "matemortem", "mcp"]
+    }
+  }
+}
+```
+
+If Matemortem lives in WSL while Claude Desktop runs on Windows, start it
+through WSL instead: `"command": "wsl.exe"` with
+`"args": ["-e", "bash", "-lc", "cd ~/Matemortem && uv run matemortem mcp"]`.
 
 ## Tests
 
