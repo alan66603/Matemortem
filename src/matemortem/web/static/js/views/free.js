@@ -292,7 +292,8 @@ export function freeView() {
       h("span", { class: `mm-grade-name grade-${g.grade}` }, `${GRADE_GLYPH[g.grade]} ${t(`grade.${g.grade}`)}`),
     ];
     if (g.drop >= 1) parts.push(t("free.grade_drop", { drop: Math.round(g.drop) }));
-    if (BAD_GRADES.has(g.grade) && g.best_pv.length) {
+    // Even a good move may not have been the best one: say which was.
+    if (g.grade !== "best" && g.best_pv.length) {
       parts.push(h("br"), h("small", { class: "text-body-secondary" }, t("free.grade_best", { best: g.best_pv[0], pv: g.best_pv.join(" ") })));
     }
     return parts;
@@ -516,9 +517,18 @@ export function freeView() {
           h("button", { type: "button", class: "btn btn-outline-secondary", onclick: undo, disabled: !chess.history().length }, t("free.undo")),
           h("button", { type: "button", class: "btn btn-outline-secondary", onclick: () => { board.flip(); save(); } }, t("free.flip")),
         ),
-        mode === "analysis"
-          ? h("button", { type: "button", class: "btn btn-outline-primary", onclick: () => analyze(analysisOut) }, t("free.analyze"))
-          : null,
+        h(
+          "button",
+          {
+            type: "button",
+            class: "btn btn-outline-primary mm-hint",
+            // Against the engine, a hint is for your own move.
+            disabled: chess.isGameOver() || (mode === "engine" && (thinking || chess.turn() !== userColor)),
+            onclick: () => analyze(analysisOut),
+          },
+          h("i", { class: "bi bi-lightbulb me-1", "aria-hidden": "true" }),
+          t(mode === "engine" ? "free.hint" : "free.analyze"),
+        ),
       ),
       gradeSwitch(),
       (gradeLineEl = h("p", { class: "mm-line mm-grade-line mb-0" })),

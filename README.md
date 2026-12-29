@@ -111,8 +111,9 @@ move against yourself, only yours against the engine) by how much it cut
 the mover's chance of winning: ★ best (the engine's first choice), ✓ good
 (under 10%), ?! inaccuracy (10–20%), ? mistake (20–30%) and ?? blunder (30%
 or more). The mistake step is the same 20% that makes a drill in an
-analyzed game. For anything worse than good, an arrow and a line show the
-better move. Grades are saved with the game; the **Grade every move** switch
+analyzed game. Unless the move was the best, a line names the best move and
+its continuation; for anything worse than good an arrow shows it too. Against
+the engine, **Show the best move** gives a hint for your own move. Grades are saved with the game; the **Grade every move** switch
 turns them off.
 
 ## Command line

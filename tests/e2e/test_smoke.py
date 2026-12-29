@@ -299,3 +299,17 @@ def test_free_board_grades_each_move(server, page):
     page.get_by_role("button", name="Take back").click()
     page.wait_for_selector(".mm-marker.grade-best")
     assert page.locator(".mm-moves-text").inner_text() == "1. e4★"
+
+
+def test_hint_against_the_engine(server, page):
+    page.route(
+        "**/api/engine/eval",
+        lambda route: route.fulfill(json={"eval": "+0.30", "white_win": 53.0, "pv": ["e4", "e5"]}),
+    )
+    page.goto(server + "#/free")
+    page.wait_for_selector(".mm-free-side .mm-prompt")
+    page.locator(".mm-tabs button").nth(1).click()  # play the engine
+    page.locator("#mm-play-as").select_option("w")
+    page.locator(".mm-hint").click()
+    page.wait_for_selector(".mm-arrow.best", state="attached")
+    assert "e4 e5" in page.locator(".mm-free-side").inner_text()
