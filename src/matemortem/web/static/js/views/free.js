@@ -123,6 +123,8 @@ export function freeView() {
   const boardHolder = h("div", { class: "mm-free-board" });
   const side = h("div", { class: "mm-free-side card card-body d-flex flex-column gap-3" });
   const tabs = h("div", { class: "btn-group mm-tabs", role: "group" });
+  // New game, take back, flip and the hint sit right under the board.
+  const controls = h("div", { class: "mm-free-controls" });
   const board = new Board(boardHolder, { onMove: (mv) => userMove(mv) });
   if (saved) board.setOrientation(saved.orientation);
 
@@ -471,6 +473,8 @@ export function freeView() {
     }
     const analysisOut = h("p", { class: "text-body-secondary mm-line mb-0" });
     const items = [h("p", { class: "mm-prompt mb-0" }, status())];
+    // The mode switch and its settings come last: they change least often.
+    const modeItems = [tabs];
     if (mode === "engine") {
       const colorSel = h(
         "select",
@@ -500,24 +504,21 @@ export function freeView() {
         },
       });
       const levelValue = h("strong", {}, level);
-      items.push(
+      modeItems.push(
         h("div", { class: "d-flex align-items-center gap-2" }, h("label", { for: "mm-play-as" }, t("free.play_as")), colorSel),
         h("div", { class: "d-flex align-items-center gap-2" }, h("label", { for: "mm-level" }, t("free.level")), levelInput, levelValue),
         h("small", { class: "text-body-secondary" }, t("free.level_hint")),
       );
     }
-    items.push(
+    clear(controls).append(
       h(
         "div",
-        { class: "d-flex flex-wrap gap-2" },
-        h(
-          "div",
-          { class: "btn-group", role: "group" },
+        { class: "btn-group mm-free-buttons", role: "group" },
           h("button", { type: "button", class: "btn btn-outline-secondary", onclick: () => newGame() }, t("free.new_game")),
           h("button", { type: "button", class: "btn btn-outline-secondary", onclick: undo, disabled: !chess.history().length }, t("free.undo")),
           h("button", { type: "button", class: "btn btn-outline-secondary", onclick: () => { board.flip(); save(); } }, t("free.flip")),
-        ),
-        h(
+      ),
+      h(
           "button",
           {
             type: "button",
@@ -527,14 +528,17 @@ export function freeView() {
             onclick: () => analyze(analysisOut),
           },
           h("i", { class: "bi bi-lightbulb me-1", "aria-hidden": "true" }),
-          t(mode === "engine" ? "free.hint" : "free.analyze"),
-        ),
+        t(mode === "engine" ? "free.hint" : "free.analyze"),
       ),
+    );
+    items.push(
       gradeSwitch(),
       (gradeLineEl = h("p", { class: "mm-line mm-grade-line mb-0" })),
       analysisOut,
       (movesEl = h("div", { class: "mm-line mm-moves-text" })),
       exportRow(analysisOut),
+      h("hr", { class: "my-0" }),
+      ...modeItems,
       fenRow(),
     );
     clear(side).append(...items.filter(Boolean));
@@ -544,6 +548,7 @@ export function freeView() {
 
   function renderSetupSide() {
     gradeLineEl = movesEl = null;
+    clear(controls);
     board.setMarkers([]);
     const tool = (code) =>
       h("button", {
@@ -594,6 +599,8 @@ export function freeView() {
         t("free.done"),
       ),
       msg,
+      h("hr", { class: "my-0" }),
+      tabs,
     );
   }
 
@@ -646,8 +653,8 @@ export function freeView() {
     h(
       "div",
       { class: "mm-view-grid" },
-      h("div", { class: "mm-view-left" }, boardHolder),
-      h("div", { class: "mm-view-right" }, h("h1", {}, t("free.title")), tabs, side),
+      h("div", { class: "mm-view-left" }, boardHolder, controls),
+      h("div", { class: "mm-view-right" }, h("h1", {}, t("free.title")), side),
     ),
   );
   return {

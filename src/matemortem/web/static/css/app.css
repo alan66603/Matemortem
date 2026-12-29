@@ -439,6 +439,12 @@ button.mm-chip:hover { filter: brightness(1.1); }
   --board-size: clamp(260px, calc(var(--view-h) - var(--below-board)), 1100px);
 }
 .mm-review { --below-board: 52px; --board-extra: 30px; }
+.mm-free { --below-board: 52px; }
+.mm-free-controls { display: flex; gap: 8px; }
+.mm-free-controls:empty { display: none; }
+.mm-free-buttons { flex: 3 1 auto; }
+.mm-free-controls .btn { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mm-free-controls .mm-hint { flex: 2 1 auto; }
 .mm-view-grid {
   /* The board column grows to its size first; the side column gets the
      rest (at least 300px, at most 560px). */
