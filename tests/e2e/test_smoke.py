@@ -313,3 +313,71 @@ def test_hint_against_the_engine(server, page):
     page.locator(".mm-hint").click()
     page.wait_for_selector(".mm-arrow.best", state="attached")
     assert "e4 e5" in page.locator(".mm-free-side").inner_text()
+
+
+def test_what_if_line_in_a_review(server, page):
+    import json
+
+    grades = {"f1c4": "best", "g8f6": "good", "d7d6": "blunder"}
+
+    def grade(route):
+        uci = json.loads(route.request.post_data)["uci"]
+        g = grades.get(uci, "good")
+        route.fulfill(
+            json={
+                "grade": g,
+                "drop": 35.0 if g == "blunder" else 0.0,
+                "san": "?",
+                "best_uci": "g8f6",
+                "best_pv": ["Nf6"],
+                "eval_before": "+0.30",
+                "eval_after": "+3.00" if g == "blunder" else "+0.30",
+                "white_win": 60.0,
+            }
+        )
+
+    page.route("**/api/engine/grade", grade)
+    page.goto(server + "#/free")
+    page.wait_for_selector(".mm-free-side .mm-prompt")
+    game_id = page.evaluate(
+        """async () => {
+            const { api } = await import('/static/js/api.js');
+            const start = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+            const r = await api.post('/api/games/free',
+                {uid: 'what-if', start_fen: start, moves: ['e4', 'e5', 'Nf3', 'Nc6']});
+            return r.id;
+        }"""
+    )
+    page.goto(server + f"#/games/{game_id}")
+    page.wait_for_selector(".mm-movelist .mv")
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("ArrowRight")  # after 1... e5
+
+    _drag(page, ".mm-review-board", "f1", "c4")
+    page.wait_for_selector(".mm-marker.grade-best")
+    assert page.locator(".mm-sim-banner").is_visible()
+    _drag(page, ".mm-review-board", "g8", "f6")
+    page.wait_for_selector(".mm-variation .mv:has-text('Nf6')")
+    assert page.locator(".mm-variation").inner_text().split() == ["2.", "Bc4★", "Nf6"]
+
+    # Going back one move and playing another replaces the rest of the line.
+    page.keyboard.press("ArrowLeft")
+    _drag(page, ".mm-review-board", "d7", "d6")
+    page.wait_for_selector(".mm-marker.grade-blunder")
+    assert page.locator(".mm-variation").inner_text().split() == ["2.", "Bc4★", "d6??"]
+    assert "Best was Nf6" in page.locator(".mm-grade-line").inner_text()
+    assert page.locator(".mm-arrow.best").count() == 1
+
+    # Back to the game: the line is gone and the game is as it was.
+    page.locator(".mm-sim-exit").click()
+    assert page.locator(".mm-variation").count() == 0
+    assert page.locator(".mm-movelist .mv.active").inner_text() == "e5"
+    page.keyboard.press("ArrowRight")
+    assert page.locator(".mm-movelist .mv.active").inner_text() == "Nf3"
+
+    # Esc leaves a line too.
+    _drag(page, ".mm-review-board", "b8", "c6")
+    page.wait_for_selector(".mm-variation")
+    page.keyboard.press("Escape")
+    assert page.locator(".mm-variation").count() == 0
+    assert page.locator(".mm-movelist .mv.active").inner_text() == "Nf3"

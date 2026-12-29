@@ -1,11 +1,14 @@
 // Review one game: board with evaluation bar, move list, mistake markers,
-// best-move arrows and the engine's lines.
+// best-move arrows and the engine's lines. Dragging a piece starts a what-if
+// line from the position shown; it is graded move by move and thrown away
+// when you go back to the game.
 
 import { api } from "../api.js";
 import { Board } from "../board.js";
 import { clear, h, icon } from "../dom.js";
 import { CATEGORY_GLYPH, t } from "../i18n.js";
-import { Chess, checkSquare, sanLine } from "../rules.js";
+import { bestArrow, fetchGrade, gradeGlyph, gradeMarker, gradeSummary, hintContent, moveNumber } from "../grades.js";
+import { Chess, checkSquare, legalDests, sanLine, tryMove } from "../rules.js";
 import { confirmDelete, formatDate, isLocal, outcomeBadge, paintStar, playersLabel, starButton } from "./games.js";
 import { toast } from "../ui.js";
 
@@ -58,6 +61,9 @@ export function reviewView(gameId) {
   let orientation = null;
   let board = null;
   let pollTimer = null;
+  // The what-if line, or null: it starts from pos.fens[base], and
+  // fens[cursor] is the position shown.
+  let sim = null;
 
   const boardHolder = h("div", { class: "mm-review-board" });
   const evalBar = h("div", { class: "mm-evalbar" }, h("div", { class: "fill" }), h("span", { class: "label" }));
@@ -79,12 +85,163 @@ export function reviewView(gameId) {
   }
 
   function go(i, withHint = false) {
+    sim = null; // moving in the game leaves a what-if line
     idx = Math.max(0, Math.min(pos.fens.length - 1, i));
     hint = withHint;
     render();
   }
 
+  // --- what-if lines ----------------------------------------------------------------
+
+  /** Index of the game position on the board (hint mode shows the one before). */
+  function shownIdx() {
+    return hint && isMistake(game.moves[idx - 1]) ? idx - 1 : idx;
+  }
+
+  function onBoardMove(mv) {
+    if (!sim) {
+      const base = shownIdx();
+      sim = { base, moves: [], fens: [pos.fens[base]], checks: [pos.checks[base]], grades: [], cursor: 0, error: null, grading: false, hint: null };
+      idx = base;
+      hint = false;
+    }
+    // A move from earlier in the line replaces what came after it.
+    const c = sim.cursor;
+    for (const key of ["moves", "grades"]) sim[key].length = Math.min(sim[key].length, c);
+    sim.fens.length = sim.checks.length = c + 1;
+    const chess = new Chess(sim.fens[c]);
+    const done = tryMove(chess, mv);
+    if (!done) {
+      render();
+      return;
+    }
+    sim.moves.push(done);
+    sim.fens.push(chess.fen());
+    sim.checks.push(checkSquare(chess));
+    sim.cursor = c + 1;
+    sim.error = null;
+    render();
+    gradeSim();
+  }
+
+  function simStep(to) {
+    sim.cursor = Math.max(0, Math.min(sim.moves.length, to));
+    render();
+  }
+
+  // Grade the line's moves that have no grade yet, one at a time.
+  async function gradeSim() {
+    const s = sim;
+    if (!s || s.grading) return;
+    s.grading = true;
+    try {
+      for (;;) {
+        const i = s.moves.findIndex((_, j) => !s.grades[j]);
+        if (i < 0) break;
+        const mv = s.moves[i];
+        const r = await fetchGrade(mv);
+        if (sim !== s) return;
+        if (s.moves[i] === mv) s.grades[i] = r; // else the line changed meanwhile
+        render();
+      }
+    } catch (e) {
+      if (sim === s) s.error = e.status === 503 ? t("drills.need_engine") : e.message;
+    }
+    s.grading = false;
+    if (sim === s) render();
+  }
+
+  async function simHint() {
+    const s = sim;
+    const fen = s.fens[s.cursor];
+    s.hint = { fen, text: t("free.analyzing") };
+    render();
+    try {
+      const r = await api.post("/api/engine/eval", { fen });
+      const [best] = sanLine(fen, r.pv.slice(0, 1));
+      s.hint = { fen, arrow: best && { from: best.from, to: best.to, kind: "best" }, text: t("free.eval", { eval: r.eval, pv: r.pv.join(" ") || "—" }) };
+    } catch (e) {
+      s.hint = { fen, error: e.status === 503 ? t("drills.need_engine") : e.message };
+    }
+    if (sim === s) render();
+  }
+
+  /** The newest evaluation known at the line's cursor, for the bar. */
+  function simEval() {
+    for (let c = sim.cursor; c > 0; c -= 1) {
+      const g = sim.grades[c - 1];
+      if (g) return { white_win: g.white_win, label: g.eval_after };
+    }
+    return evalAt(sim.base);
+  }
+
+  function renderSim() {
+    const c = sim.cursor;
+    const fen = sim.fens[c];
+    const mv = c > 0 ? sim.moves[c - 1] : null;
+    const g = c > 0 ? sim.grades[c - 1] : null;
+    const lastMove = mv ? { from: mv.from, to: mv.to } : sim.base > 0 ? pos.played[sim.base - 1] : null;
+    const hintHere = sim.hint && sim.hint.fen === fen ? sim.hint : null;
+    const arrow = hintHere ? hintHere.arrow : bestArrow(g);
+    board.setOrientation(orientation);
+    board.setPosition(fen, { lastMove, check: sim.checks[c] });
+    board.setArrows(arrow ? [arrow] : []);
+    board.setMarkers(mv && g ? [gradeMarker(mv.to, g)] : []);
+    setMovable(fen);
+    renderEvalBar(simEval());
+    renderMoveList();
+    renderSimInfo(mv, g, hintHere);
+    renderGraph();
+  }
+
+  function renderSimInfo(mv, g, hintHere) {
+    const from = sim.base > 0 ? moveLabel(game.moves[sim.base - 1]) : t("review.start");
+    clear(info).append(
+      h(
+        "div",
+        { class: "d-flex flex-wrap align-items-center gap-2 mm-sim-banner" },
+        h("strong", { class: "flex-grow-1" }, icon("signpost-split", "me-1"), t("review.sim.banner", { from })),
+        h("button", { type: "button", class: "btn btn-sm btn-outline-primary mm-sim-hint", onclick: simHint, title: t("free.hint_tip"), "aria-label": t("free.hint_tip") }, hintContent(t("free.hint"))),
+        h("button", { type: "button", class: "btn btn-sm btn-primary mm-sim-exit", onclick: () => go(sim.base) }, icon("arrow-return-left", "me-1"), t("review.sim.exit")),
+      ),
+    );
+    let line = null;
+    if (mv && g) line = gradeSummary(moveNumber(mv.before), g);
+    else if (mv && sim.error) line = [h("span", { class: "text-danger" }, sim.error)];
+    else if (mv) line = [h("span", { class: "text-body-secondary" }, t("free.grading"))];
+    if (line) info.append(h("p", { class: "mm-line mm-grade-line mb-0" }, ...line));
+    if (hintHere) {
+      info.append(h("p", { class: `mm-line mb-0 ${hintHere.error ? "text-danger" : "text-body-secondary"}` }, hintHere.error || hintHere.text));
+    }
+  }
+
+  /** The what-if line as it sits in the move list, under its branch point. */
+  function simLineEl() {
+    const items = [];
+    sim.moves.forEach((mv, j) => {
+      if (mv.color === "w" || j === 0) items.push(h("span", { class: "num" }, moveNumber(mv.before)));
+      items.push(
+        h(
+          "span",
+          { class: `mv ${j + 1 === sim.cursor ? "active" : ""}`, onclick: () => simStep(j + 1) },
+          mv.san,
+          gradeGlyph(sim.grades[j]),
+        ),
+      );
+    });
+    return h("div", { class: "mm-variation" }, icon("signpost-split", "me-1"), ...items);
+  }
+
+  function setMovable(fen) {
+    const c = new Chess(fen);
+    board.setMovable(c.isGameOver() ? null : c.turn(), legalDests(c));
+  }
+
   function render() {
+    if (sim) {
+      renderSim();
+      return;
+    }
     const m = idx > 0 ? game.moves[idx - 1] : null;
     const next = game.moves[idx];
     const mistake = isMistake(m);
@@ -134,6 +291,7 @@ export function reviewView(gameId) {
     board.setPosition(fen, { lastMove, check });
     board.setArrows(arrows);
     board.setMarkers(markers);
+    setMovable(fen);
     renderEvalBar(hint && mistake ? m.before : evalAt(idx));
     renderMoveList();
     renderInfo(m, mistake);
@@ -154,6 +312,7 @@ export function reviewView(gameId) {
 
   function renderMoveList() {
     const rows = [];
+    const rowOfPly = new Map();
     const moves = game.moves;
     for (let i = 0; i < moves.length; ) {
       const m = moves[i];
@@ -167,11 +326,12 @@ export function reviewView(gameId) {
         if (!mv || mv.move_number !== number || mv.color !== color) break;
         const mistake = isMistake(mv);
         const target = mv.ply + 1;
+        rowOfPly.set(mv.ply, rows.length);
         cells.push(
           h(
             "span",
             {
-              class: `mv ${mistake ? `mistake cat-${mv.category}` : ""} ${target === idx ? "active" : ""}`,
+              class: `mv ${mistake ? `mistake cat-${mv.category}` : ""} ${target === idx && !sim ? "active" : ""} ${target === idx && sim ? "branch" : ""}`,
               onclick: () => go(target, mistake),
               title: mistake ? t(`cat.${mv.category}`) : null,
             },
@@ -183,6 +343,7 @@ export function reviewView(gameId) {
       }
       rows.push(h("div", { class: "mm-moverow" }, cells));
     }
+    if (sim) rows.splice(sim.base > 0 ? rowOfPly.get(sim.base - 1) + 1 : 0, 0, simLineEl());
     clear(moveList).append(...rows);
     moveList.querySelector(".active")?.scrollIntoView({ block: "nearest" });
   }
@@ -399,6 +560,27 @@ export function reviewView(gameId) {
 
   function onKey(e) {
     if (!game || e.target.closest("input, textarea, select")) return;
+    const flip = () => {
+      orientation = orientation === "white" ? "black" : "white";
+      render();
+    };
+    // In a what-if line the arrows move along the line; anything else
+    // goes back to the game first.
+    const simActions = sim && {
+      ArrowLeft: () => simStep(sim.cursor - 1),
+      ArrowRight: () => simStep(sim.cursor + 1),
+      Home: () => simStep(0),
+      End: () => simStep(sim.moves.length),
+      Escape: () => go(sim.base),
+      b: simHint,
+      f: flip,
+    };
+    if (simActions && simActions[e.key]) {
+      e.preventDefault();
+      simActions[e.key]();
+      return;
+    }
+    if (sim && (e.key === "ArrowUp" || e.key === "ArrowDown")) go(sim.base);
     const marks = mistakeIdx();
     const actions = {
       ArrowLeft: () => go(idx - 1),
@@ -414,10 +596,7 @@ export function reviewView(gameId) {
         if (nextMark !== undefined) go(nextMark, true);
       },
       b: () => go(idx, !hint),
-      f: () => {
-        orientation = orientation === "white" ? "black" : "white";
-        render();
-      },
+      f: flip,
     };
     const fn = actions[e.key];
     if (fn) {
@@ -432,10 +611,10 @@ export function reviewView(gameId) {
   const controls = h(
     "div",
     { class: "btn-group mm-controls", role: "group", "aria-label": t("review.controls") },
-    ctl(icon("skip-start-fill"), t("review.first"), () => go(0)),
-    ctl(icon("caret-left-fill"), t("review.prev"), () => go(idx - 1)),
-    ctl(icon("caret-right-fill"), t("review.next"), () => go(idx + 1)),
-    ctl(icon("skip-end-fill"), t("review.last"), () => go(pos.fens.length - 1)),
+    ctl(icon("skip-start-fill"), t("review.first"), press("Home")),
+    ctl(icon("caret-left-fill"), t("review.prev"), press("ArrowLeft")),
+    ctl(icon("caret-right-fill"), t("review.next"), press("ArrowRight")),
+    ctl(icon("skip-end-fill"), t("review.last"), press("End")),
     ctl([icon("chevron-double-up", "me-1"), t("review.prev_mistake")], t("review.prev_mistake"), press("ArrowUp")),
     ctl([icon("chevron-double-down", "me-1"), t("review.next_mistake")], t("review.next_mistake"), press("ArrowDown")),
     ctl(icon("arrow-down-up"), t("review.flip"), press("f")),
@@ -462,7 +641,7 @@ export function reviewView(gameId) {
     ),
   );
 
-  board = new Board(boardHolder, { orientation: "white" });
+  board = new Board(boardHolder, { orientation: "white", onMove: onBoardMove });
   document.addEventListener("keydown", onKey);
   load();
   return {

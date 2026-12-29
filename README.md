@@ -79,7 +79,12 @@ background while it runs.
 - **Games**: the games list (see below) and the review of each game: move
   list, evaluation bar and graph, mistake markers, and for each mistake the move played and the best move as arrows. Use ← and
   → to step through moves, ↑ and ↓ to jump between mistakes, B to show the
-  best move, and F to flip the board.
+  best move, and F to flip the board. To try another move, drag a piece:
+  this starts a what-if line from the position shown, where you play both
+  sides and each move is graded as on the free board (below). The line
+  shows under its branch point in the move list; ← and → step through it,
+  and **Back to the game** (or Esc) drops it and returns to where it
+  branched. What-if lines are not saved and never change the game.
 - **Drills**: every mistake of yours becomes a puzzle. Drag a piece to
   answer. A wrong answer plays the opponent's refutation, then you can
   retry or see the solution. Mate-in-one drills are checked without the

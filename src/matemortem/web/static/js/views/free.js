@@ -4,6 +4,7 @@
 import { api } from "../api.js";
 import { Board, parseFenPieces, squareName } from "../board.js";
 import { clear, h } from "../dom.js";
+import { GRADES, bestArrow, fetchGrade, gradeGlyph, gradeMarker, gradeSummary, hintContent } from "../grades.js";
 import { t } from "../i18n.js";
 import { Chess, checkSquare, legalDests, sanLine, tryMove } from "../rules.js";
 import { validateFen } from "/static/vendor/chess.js";
@@ -12,10 +13,6 @@ const PIECES = ["K", "Q", "R", "B", "N", "P"];
 const EMPTY_FEN = "8/8/8/8/8/8/8/8 w - - 0 1";
 const SAVE_KEY = "mm-free";
 const GRADE_KEY = "mm-free-grade";
-const GRADES = ["best", "good", "inaccuracy", "mistake", "blunder"];
-const GRADE_GLYPH = { best: "★", good: "✓", inaccuracy: "?!", mistake: "?", blunder: "??" };
-// Grades that come with "the best move was ...".
-const BAD_GRADES = new Set(["inaccuracy", "mistake", "blunder"]);
 
 function newUid() {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -241,7 +238,7 @@ export function freeView() {
         if (i < 0 || !gradeOn) break;
         paintGrades();
         const mv = hist[i];
-        const r = await api.post("/api/engine/grade", { fen: mv.before, uci: mv.from + mv.to + (mv.promotion || "") });
+        const r = await fetchGrade(mv);
         if (gen !== gradeGen) return; // the moves changed under us
         grades[i] = { ...r, fen: mv.before };
         save();
@@ -274,12 +271,11 @@ export function freeView() {
     // On the board only while the piece stands where it went: against the
     // engine its reply may have taken it.
     if (g && (i === last || (i === last - 1 && hist[last].to !== hist[i].to))) {
-      markers.push({ square: hist[i].to, text: GRADE_GLYPH[g.grade], kind: `mm-grade grade-${g.grade}`, title: t(`grade.${g.grade}`) });
+      markers.push(gradeMarker(hist[i].to, g));
     }
     board.setMarkers(markers);
-    if (g && i === last && BAD_GRADES.has(g.grade) && g.best_uci) {
-      board.setArrows([{ from: g.best_uci.slice(0, 2), to: g.best_uci.slice(2, 4), kind: "best" }]);
-    }
+    const arrow = i === last ? bestArrow(g) : null;
+    if (arrow) board.setArrows([arrow]);
     if (gradeLineEl) clear(gradeLineEl).append(...gradeLine(i, g));
     if (movesEl) clear(movesEl).append(...moveListItems());
   }
@@ -289,16 +285,7 @@ export function freeView() {
     if (gradeError) return [h("span", { class: "text-danger" }, gradeError)];
     if (i < 0) return [];
     if (!g) return [h("span", { class: "text-body-secondary" }, t("free.grading"))];
-    const parts = [
-      `${moveLabel(i)} ${g.san} `,
-      h("span", { class: `mm-grade-name grade-${g.grade}` }, `${GRADE_GLYPH[g.grade]} ${t(`grade.${g.grade}`)}`),
-    ];
-    if (g.drop >= 1) parts.push(t("free.grade_drop", { drop: Math.round(g.drop) }));
-    // Even a good move may not have been the best one: say which was.
-    if (g.grade !== "best" && g.best_pv.length) {
-      parts.push(h("br"), h("small", { class: "text-body-secondary" }, t("free.grade_best", { best: g.best_pv[0], pv: g.best_pv.join(" ") })));
-    }
-    return parts;
+    return gradeSummary(moveLabel(i), g);
   }
 
   function newGame(fen = undefined) {
@@ -359,8 +346,7 @@ export function freeView() {
       const white = colorOf(i) === "w";
       if (white || i === 0) items.push(`${moveLabel(i)} `);
       const g = gradeOn ? grades[i] : null;
-      const glyph = g && g.grade !== "good" ? h("span", { class: `mm-move-grade grade-${g.grade}`, title: t(`grade.${g.grade}`) }, GRADE_GLYPH[g.grade]) : null;
-      items.push(h("span", { class: "mm-move-san" }, san, glyph), " ");
+      items.push(h("span", { class: "mm-move-san" }, san, gradeGlyph(g)), " ");
     });
     return items;
   }
@@ -526,9 +512,11 @@ export function freeView() {
             // Against the engine, a hint is for your own move.
             disabled: chess.isGameOver() || (mode === "engine" && (thinking || chess.turn() !== userColor)),
             onclick: () => analyze(analysisOut),
+            // The label may be left empty for an icon-only button.
+            title: t("free.hint_tip"),
+            "aria-label": t("free.hint_tip"),
           },
-          h("i", { class: "bi bi-lightbulb me-1", "aria-hidden": "true" }),
-        t(mode === "engine" ? "free.hint" : "free.analyze"),
+          hintContent(t(mode === "engine" ? "free.hint" : "free.analyze")),
       ),
     );
     items.push(

@@ -402,7 +402,7 @@ button.mm-chip:hover { filter: brightness(1.1); }
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--bs-border-radius-lg);
 }
 .mm-moverow { display: grid; grid-template-columns: 3em 1fr 1fr; }
-.mm-moverow:nth-child(odd) { background: color-mix(in srgb, var(--line) 35%, transparent); }
+.mm-moverow:nth-child(odd of .mm-moverow) { background: color-mix(in srgb, var(--line) 35%, transparent); }
 .mm-moverow .num { padding: 4px 8px; color: var(--muted); text-align: right; }
 .mm-moverow .mv { padding: 4px 8px; cursor: pointer; border-radius: 4px; }
 .mm-moverow .mv:hover { background: color-mix(in srgb, var(--accent) 15%, transparent); }
@@ -410,6 +410,25 @@ button.mm-chip:hover { filter: brightness(1.1); }
 .mm-moverow .mv.empty { cursor: default; color: var(--muted); }
 .mm-moverow .mv.mistake { color: var(--cat); font-weight: 700; }
 .mm-moverow .mv.mistake.active { background: var(--cat); color: #fff; }
+.mm-moverow .mv.branch { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* A what-if line, under the move it branches from. */
+.mm-variation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 4px;
+  margin: 2px 0 2px 1.5em;
+  padding: 4px 8px;
+  border-left: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--accent);
+}
+.mm-variation .num { color: var(--muted); }
+.mm-variation .mv { padding: 0 4px; border-radius: 4px; cursor: pointer; color: var(--bs-body-color); }
+.mm-variation .mv:hover { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+.mm-variation .mv.active { background: var(--accent); color: var(--accent-ink); }
+.mm-sim-banner { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .mm-moverow sup { margin-left: 2px; font-size: 0.75em; }
 
 /* --- drills and free board ------------------------------------------------------ */
