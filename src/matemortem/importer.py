@@ -13,7 +13,7 @@ import io
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import chess
 import chess.pgn
@@ -182,7 +182,7 @@ def free_board_game(
     if not moves:
         raise GameImportError("no moves")
 
-    when = when or datetime.now(timezone.utc)
+    when = when or datetime.now(UTC)
     if level is None:
         source, white, black = "local", "Me", "Me"
     else:

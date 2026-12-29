@@ -6,7 +6,7 @@ import io
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 import chess.pgn
 
@@ -61,7 +61,7 @@ def select_archives(
         return [a for a in ordered if (_archive_month(a) or (0, 0)) >= newest]
     if months <= 0:
         return []
-    today = today or datetime.now(timezone.utc).date()
+    today = today or datetime.now(UTC).date()
     index = today.year * 12 + today.month - 1 - (months - 1)
     cutoff = (index // 12, index % 12 + 1)
     return [a for a in ordered if (_archive_month(a) or (0, 0)) >= cutoff]

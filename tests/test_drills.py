@@ -1,5 +1,5 @@
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import chess
 import pytest
@@ -11,7 +11,7 @@ from matemortem.importer import parse_pgn_text
 from matemortem.models import Category
 from tests.conftest import FIXTURES, USER_COLOR, load_game
 
-NOW = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 28, 12, 0, tzinfo=UTC)
 
 
 def _position(name, number, color):
@@ -154,7 +154,7 @@ def test_next_due_puts_mate_in_one_first(conn):
     with conn:
         conn.execute("UPDATE drills SET category = 'hung_material' WHERE id = 1")
     # The fixture's drills fall due when they are made, at the real clock.
-    later = datetime.now(timezone.utc) + timedelta(seconds=1)
+    later = datetime.now(UTC) + timedelta(seconds=1)
     first = drills.next_due(conn, now=later)
     assert first["category"] in ("missed_mate_in_1", "allowed_mate_in_1")
     hung = drills.next_due(conn, categories=["hung_material"], now=later)
@@ -162,7 +162,7 @@ def test_next_due_puts_mate_in_one_first(conn):
 
 
 def test_answered_drill_is_not_due_until_later(conn):
-    later = datetime.now(timezone.utc) + timedelta(seconds=1)
+    later = datetime.now(UTC) + timedelta(seconds=1)
     drill = drills.next_due(conn, now=later)
     updated = drills.record_attempt(conn, drill, "a1a2", True, scheduled=True, now=later)
     assert updated["box"] == 1 and updated["attempts"] == 1 and updated["correct"] == 1
@@ -199,6 +199,7 @@ def test_migration_backfills_drills_for_analyzed_games(tmp_path):
         c.execute("PRAGMA user_version = 1")
         c.execute("DROP TABLE drill_attempts")
         c.execute("DROP TABLE drills")
+        c.execute("DROP TABLE comments")  # added after version 1 too
     (parsed,) = parse_pgn_text((FIXTURES / "game3.pgn").read_text(), color=chess.WHITE)
     gid = db.insert_game(c, parsed.game)
     for m in analyze_game(load_game("game3"), chess.WHITE, engine=None).moves:
