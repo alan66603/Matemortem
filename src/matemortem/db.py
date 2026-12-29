@@ -157,7 +157,24 @@ MIGRATIONS: list[str] = [
     CREATE INDEX games_status ON games (status);
     CREATE INDEX games_played_at ON games (played_at);
     """,
+    # 4: comments written through the MCP server (or later by hand): one per
+    # game (ply NULL) and one per move, a new one replacing the old.
+    """
+    CREATE TABLE comments (
+        id         INTEGER PRIMARY KEY,
+        game_id    INTEGER NOT NULL REFERENCES games (id) ON DELETE CASCADE,
+        ply        INTEGER CHECK (ply IS NULL OR ply >= 0),
+        body       TEXT NOT NULL,
+        author     TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    -- NULLs are distinct in a UNIQUE constraint, so key the game comment as -1.
+    CREATE UNIQUE INDEX comments_target ON comments (game_id, coalesce(ply, -1));
+    """,
 ]
+
+MAX_COMMENT = 4000
 
 # Games played on Matemortem's own board: analyzed, but they make no drills.
 LOCAL_SOURCES = ("local", "engine")
@@ -570,6 +587,74 @@ def fail_analysis(conn: sqlite3.Connection, game_id: int, error: str) -> None:
 
 def get_moves(conn: sqlite3.Connection, game_id: int) -> list[sqlite3.Row]:
     return conn.execute("SELECT * FROM moves WHERE game_id = ? ORDER BY ply", (game_id,)).fetchall()
+
+
+# --- comments ---------------------------------------------------------------
+
+
+class CommentError(ValueError):
+    pass
+
+
+def save_comment(
+    conn: sqlite3.Connection,
+    game_id: int,
+    ply: int | None,
+    body: str,
+    *,
+    author: str = "claude",
+) -> sqlite3.Row:
+    """Write the comment on a game (ply None) or on one of its moves.
+
+    A comment already there is replaced. Raises CommentError for an unknown
+    game, a move the game does not have, or an empty or overlong body.
+    """
+    body = body.strip()
+    if not body:
+        raise CommentError("the comment is empty")
+    if len(body) > MAX_COMMENT:
+        raise CommentError(f"the comment is longer than {MAX_COMMENT} characters")
+    if get_game(conn, game_id) is None:
+        raise CommentError(f"no game {game_id}")
+    if ply is not None:
+        count = conn.execute("SELECT count(*) FROM moves WHERE game_id = ?", (game_id,)).fetchone()
+        if count[0] == 0:
+            raise CommentError(f"game {game_id} is not analyzed yet, so it has no moves to comment")
+        if not 0 <= ply < count[0]:
+            raise CommentError(f"game {game_id} has plies 0 to {count[0] - 1}, not {ply}")
+    now = now_utc()
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO comments (game_id, ply, body, author, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT (game_id, coalesce(ply, -1))
+            DO UPDATE SET body = excluded.body, author = excluded.author,
+                          updated_at = excluded.updated_at
+            """,
+            (game_id, ply, body, author, now, now),
+        )
+    return conn.execute(
+        "SELECT * FROM comments WHERE game_id = ? AND coalesce(ply, -1) = ?",
+        (game_id, -1 if ply is None else ply),
+    ).fetchone()
+
+
+def delete_comment(conn: sqlite3.Connection, game_id: int, ply: int | None) -> bool:
+    """Remove a comment; False if there was none."""
+    with conn:
+        cur = conn.execute(
+            "DELETE FROM comments WHERE game_id = ? AND coalesce(ply, -1) = ?",
+            (game_id, -1 if ply is None else ply),
+        )
+    return cur.rowcount == 1
+
+
+def get_comments(conn: sqlite3.Connection, game_id: int) -> list[sqlite3.Row]:
+    """A game's comments, the game comment first, then by move."""
+    return conn.execute(
+        "SELECT * FROM comments WHERE game_id = ? ORDER BY coalesce(ply, -1)", (game_id,)
+    ).fetchall()
 
 
 # --- fetch state ------------------------------------------------------------
