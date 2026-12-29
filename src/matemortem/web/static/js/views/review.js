@@ -53,6 +53,19 @@ function numberedLine(fen, sans, max = 10) {
   return out.join(" ") + (sans.length > max ? " …" : "");
 }
 
+/**
+ * Scroll `list` so `item` shows, moving nothing else. scrollIntoView would
+ * also scroll the page, which drags it down under the board on a narrow
+ * window every time a move is played.
+ */
+function scrollIntoList(list, item) {
+  if (!item) return;
+  const box = list.getBoundingClientRect();
+  const r = item.getBoundingClientRect();
+  if (r.top < box.top) list.scrollTop += r.top - box.top;
+  else if (r.bottom > box.bottom) list.scrollTop += r.bottom - box.bottom;
+}
+
 export function reviewView(gameId) {
   let game = null;
   let pos = null;
@@ -345,7 +358,7 @@ export function reviewView(gameId) {
     }
     if (sim) rows.splice(sim.base > 0 ? rowOfPly.get(sim.base - 1) + 1 : 0, 0, simLineEl());
     clear(moveList).append(...rows);
-    moveList.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+    scrollIntoList(moveList, moveList.querySelector(".active"));
   }
 
   function renderInfo(m, mistake) {

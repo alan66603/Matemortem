@@ -381,3 +381,26 @@ def test_what_if_line_in_a_review(server, page):
     page.keyboard.press("Escape")
     assert page.locator(".mm-variation").count() == 0
     assert page.locator(".mm-movelist .mv.active").inner_text() == "Nf3"
+
+
+def test_moves_in_a_review_do_not_scroll_the_page(server, page):
+    page.set_viewport_size({"width": 390, "height": 700})
+    page.goto(server + "#/free")
+    page.wait_for_selector(".mm-free-side .mm-prompt")
+    game_id = page.evaluate(
+        """async () => {
+            const { api } = await import('/static/js/api.js');
+            const start = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+            const moves = ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'Nf6', 'O-O', 'Be7'];
+            return (await api.post('/api/games/free', {uid: 'scroll', start_fen: start, moves})).id;
+        }"""
+    )
+    page.goto(server + f"#/games/{game_id}")
+    page.wait_for_selector(".mm-movelist .mv")
+    for _ in range(6):
+        page.keyboard.press("ArrowRight")
+    _drag(page, ".mm-review-board", "e1", "g1")  # what-if: castle now
+    page.wait_for_selector(".mm-variation")
+    _drag(page, ".mm-review-board", "g8", "f6")
+    page.wait_for_selector(".mm-variation .mv:has-text('Nf6')")
+    assert page.evaluate("scrollY") == 0
