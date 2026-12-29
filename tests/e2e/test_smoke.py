@@ -24,12 +24,17 @@ def _free_port() -> int:
 
 
 @pytest.fixture(scope="module")
-def server(tmp_path_factory):
+def e2e_db(tmp_path_factory):
+    return tmp_path_factory.mktemp("e2e") / "e2e.db"
+
+
+@pytest.fixture(scope="module")
+def server(e2e_db):
     import uvicorn
 
     from matemortem.web.app import create_app
 
-    app = create_app(tmp_path_factory.mktemp("e2e") / "e2e.db", use_engine=False)
+    app = create_app(e2e_db, use_engine=False)
     port = _free_port()
     srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=srv.run, daemon=True)
@@ -404,3 +409,50 @@ def test_moves_in_a_review_do_not_scroll_the_page(server, page):
     _drag(page, ".mm-review-board", "g8", "f6")
     page.wait_for_selector(".mm-variation .mv:has-text('Nf6')")
     assert page.evaluate("scrollY") == 0
+
+
+def test_comments_from_claude_show_in_the_review(server, e2e_db, page):
+    from matemortem import db
+
+    page.goto(server + "#/free")
+    page.wait_for_selector(".mm-free-side .mm-prompt")
+    game_id = page.evaluate(
+        """async () => {
+            const { api } = await import('/static/js/api.js');
+            const start = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+            const moves = ['f3', 'e5', 'g4', 'Qh4#'];
+            const body = {uid: 'comments', start_fen: start, moves};
+            return (await api.post('/api/games/free', body)).id;
+        }"""
+    )
+    # The worker has no engine here, but it still stores the moves.
+    conn = db.connect(e2e_db)
+    for _ in range(100):
+        if conn.execute("SELECT count(*) FROM moves WHERE game_id = ?", (game_id,)).fetchone()[0]:
+            break
+        time.sleep(0.1)
+    db.save_comment(
+        conn,
+        game_id,
+        None,
+        "Two pawn moves opened the king.\n\n- f3 weakened e1-h4\n- g4 let the queen in",
+    )
+    db.save_comment(conn, game_id, 2, "<b>g4??</b> allows Qh4#.")
+    conn.close()
+
+    page.goto(server + f"#/games/{game_id}")
+    card = page.wait_for_selector(".mm-comment")
+    assert "Comment by Claude" in card.inner_text()
+    assert page.locator(".mm-comment li").count() == 2
+    assert page.locator(".mm-movelist .mm-has-comment").count() == 1
+    # The move comment shows on its move, as text, never as HTML.
+    page.locator(".mm-movelist .mv", has_text="g4").click()
+    move_note = page.locator(".mm-info .mm-comment")
+    assert move_note.inner_text().endswith("<b>g4??</b> allows Qh4#.")
+    assert page.locator(".mm-info .mm-comment b").count() == 0
+    move_note.locator(".mm-comment-delete").click()
+    page.wait_for_function("!document.querySelector('.mm-info .mm-comment')")
+    assert page.locator(".mm-movelist .mm-has-comment").count() == 0
+    page.reload()
+    page.wait_for_selector(".mm-comment")
+    assert page.locator(".mm-comment").count() == 1  # the game comment stays

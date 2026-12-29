@@ -263,4 +263,12 @@ def drill_context(conn: sqlite3.Connection, drill: sqlite3.Row) -> dict[str, obj
         "move_number": move["move_number"] if move else None,
         "color": move["color"] if move else None,
         "played_san": move["san"] if move else None,
+        "comment": _move_comment(conn, drill["game_id"], drill["ply"]),
     }
+
+
+def _move_comment(conn: sqlite3.Connection, game_id: int, ply: int) -> str | None:
+    row = conn.execute(
+        "SELECT body FROM comments WHERE game_id = ? AND ply = ?", (game_id, ply)
+    ).fetchone()
+    return row["body"] if row else None

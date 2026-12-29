@@ -5,6 +5,7 @@
 
 import { api } from "../api.js";
 import { Board } from "../board.js";
+import { commentCard } from "../comments.js";
 import { clear, h, icon } from "../dom.js";
 import { CATEGORY_GLYPH, t } from "../i18n.js";
 import { bestArrow, fetchGrade, gradeGlyph, gradeMarker, gradeSummary, hintContent, moveNumber } from "../grades.js";
@@ -86,6 +87,23 @@ export function reviewView(gameId) {
   const notice = h("div", {});
   const title = h("div", { class: "mm-review-title d-flex flex-column gap-1" });
   const summary = h("div", { class: "d-flex flex-wrap gap-1 mm-mistake-chips" });
+  const gameComment = h("div", {});
+
+  // Comments from Claude (through the MCP server), by ply; the game's own
+  // comment has ply null.
+  const commentAt = (ply) => game.comments.find((c) => c.ply === ply) || null;
+
+  async function deleteComment(ply) {
+    await api.delete(`/api/games/${gameId}/comments${ply === null ? "" : `?ply=${ply}`}`);
+    game.comments = game.comments.filter((c) => c.ply !== ply);
+    renderMoveList();
+  }
+
+  function renderGameComment() {
+    const c = commentAt(null);
+    clear(gameComment);
+    if (c) gameComment.append(commentCard(c, { onDelete: () => deleteComment(null) }));
+  }
 
   // In a game against yourself both sides' mistakes count.
   const isMistake = (m) => m && m.category && (game.user_color === "both" || m.color === game.user_color);
@@ -350,6 +368,7 @@ export function reviewView(gameId) {
             },
             mv.san,
             mistake ? h("sup", {}, CATEGORY_GLYPH[mv.category]) : null,
+            commentAt(mv.ply) ? icon("chat-left-text", "mm-has-comment ms-1") : null,
           ),
         );
         i += 1;
@@ -403,6 +422,12 @@ export function reviewView(gameId) {
     if (m.reply_pv.length) {
       info.append(
         h("div", { class: "mm-line" }, h("span", { class: "text-body-secondary" }, `${t("review.reply_line")}: `), numberedLine(pos.fens[idx], m.reply_pv)),
+      );
+    }
+    const note = commentAt(m.ply);
+    if (note) {
+      info.append(
+        commentCard(note, { onDelete: () => deleteComment(m.ply) }),
       );
     }
     if (mistake) {
@@ -561,6 +586,7 @@ export function reviewView(gameId) {
       if (firstLoad) orientation = game.user_color === "black" ? "black" : "white";
       if (idx > pos.fens.length - 1) idx = pos.fens.length - 1;
       renderHeaderAndSummary();
+      renderGameComment();
       render();
       clearTimeout(pollTimer);
       if (game.status === "pending" || game.status === "running") {
@@ -645,6 +671,7 @@ export function reviewView(gameId) {
         { class: "mm-view-right mm-review-right" },
         title,
         notice,
+        gameComment,
         summary,
         graph,
         info,

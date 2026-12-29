@@ -428,6 +428,16 @@ button.mm-chip:hover { filter: brightness(1.1); }
 .mm-variation .mv { padding: 0 4px; border-radius: 4px; cursor: pointer; color: var(--bs-body-color); }
 .mm-variation .mv:hover { background: color-mix(in srgb, var(--accent) 15%, transparent); }
 .mm-variation .mv.active { background: var(--accent); color: var(--accent-ink); }
+.mm-comment {
+  padding: 8px 12px;
+  border-left: 3px solid var(--accent);
+  border-radius: var(--bs-border-radius);
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+}
+.mm-comment-icon { color: var(--accent); }
+.mm-comment-body p:last-child, .mm-comment-body ul:last-child { margin-bottom: 0 !important; }
+.mm-has-comment { font-size: 0.8em; color: var(--accent); }
+.mm-moverow .mv.active .mm-has-comment { color: inherit; }
 .mm-sim-banner { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .mm-moverow sup { margin-left: 2px; font-size: 0.75em; }
 

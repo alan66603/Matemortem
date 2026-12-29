@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from matemortem import db
+from matemortem import db, drills
 
 
 def test_upgrade_from_v3_adds_comments_and_backs_up(tmp_path):
@@ -82,3 +82,34 @@ def test_unanalyzed_games_take_only_a_game_comment(stored_games):
     with pytest.raises(db.CommentError, match="not analyzed"):
         db.save_comment(c, 5, 0, "x")
     assert db.save_comment(c, 5, None, "Waiting for the engine.")["ply"] is None
+
+
+def test_comments_through_the_web_api(stored_games, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from matemortem.web.app import TOKEN_HEADER, create_app
+
+    db.save_comment(stored_games, 1, None, "Game comment.")
+    drill = stored_games.execute("SELECT * FROM drills WHERE game_id = 1 LIMIT 1").fetchone()
+    db.save_comment(stored_games, 1, drill["ply"], "Check every check.")
+    app = create_app(
+        tmp_path / "stored.db",
+        token="t",
+        use_engine=False,
+        start_worker=False,
+        extra_hosts={"testserver"},
+    )
+    with TestClient(app, headers={TOKEN_HEADER: "t"}) as client:
+        game = client.get("/api/games/1").json()
+        assert [(c["ply"], c["body"]) for c in game["comments"]] == [
+            (None, "Game comment."),
+            (drill["ply"], "Check every check."),
+        ]
+        # A drill made from the move carries its comment, for after the answer.
+        ctx = client.get("/api/drills/next", params={"exclude": ""}).json()["context"]
+        assert set(ctx) >= {"comment"}
+        assert drills.drill_context(stored_games, drill)["comment"] == "Check every check."
+        assert client.delete(f"/api/games/1/comments?ply={drill['ply']}").status_code == 204
+        assert client.delete(f"/api/games/1/comments?ply={drill['ply']}").status_code == 404
+        assert client.delete("/api/games/1/comments").status_code == 204
+        assert client.get("/api/games/1").json()["comments"] == []

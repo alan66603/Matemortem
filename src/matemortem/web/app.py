@@ -338,7 +338,14 @@ def create_app(
         out = _game_dict(row)
         out["pgn"] = row["pgn"]
         out["moves"] = [_move_dict(m) for m in db.get_moves(conn, game_id)]
+        out["comments"] = [_comment_dict(c) for c in db.get_comments(conn, game_id)]
         return out
+
+    @app.delete("/api/games/{game_id}/comments", status_code=204)
+    def delete_comment(game_id: int, conn: Conn, ply: int | None = None) -> Response:
+        if not db.delete_comment(conn, game_id, ply):
+            raise HTTPException(404, "no such comment")
+        return Response(status_code=204)
 
     @app.post("/api/games/{game_id}/reanalyze")
     def reanalyze(game_id: int, conn: Conn) -> dict[str, str]:
@@ -572,6 +579,15 @@ def _run_fetch(app: FastAPI, username: str, contact: str | None, months: int, ev
     finally:
         conn.close()
         job.running = False
+
+
+def _comment_dict(c: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "ply": c["ply"],
+        "body": c["body"],
+        "author": c["author"],
+        "updated_at": c["updated_at"],
+    }
 
 
 def _drill_dict(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:

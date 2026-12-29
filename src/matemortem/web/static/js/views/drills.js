@@ -2,6 +2,7 @@
 
 import { api } from "../api.js";
 import { Board } from "../board.js";
+import { commentCard } from "../comments.js";
 import { clear, h } from "../dom.js";
 import { CATEGORIES, t } from "../i18n.js";
 import { Chess, checkSquare, legalDests, sanLine, tryMove } from "../rules.js";
@@ -174,6 +175,7 @@ export function drillsView() {
       h("p", { class: "mm-good mb-0" }, t("drills.correct"), " ", res.answer_san),
       others.length ? h("p", { class: "text-body-secondary mb-0" }, t("drills.answer", { moves: others.join(", ") })) : null,
       drill.context.played_san ? h("p", { class: "text-body-secondary mb-0" }, t("drills.played", { san: drill.context.played_san })) : null,
+      drill.context.comment ? commentCard({ body: drill.context.comment, author: "claude" }) : null,
       firstTry ? h("p", { class: "text-body-secondary mb-0" }, t("drills.next_due", { when: untilText(drill.due_at) })) : h("p", { class: "text-body-secondary mb-0" }, t("drills.retry_note")),
       buttons(btn(t("drills.next"), () => afterDrill(), true)),
     ]);
@@ -220,6 +222,8 @@ export function drillsView() {
     renderPrompt([
       h("p", { class: "mb-0" }, t("drills.answer", { moves: res.solutions.join(", ") || "—" })),
       res.line.length > 1 ? h("p", { class: "mm-line mb-0" }, t("drills.line", { line: res.line.join(" ") })) : null,
+      // Shown with the answer, never before: it would give the drill away.
+      drill.context.comment ? commentCard({ body: drill.context.comment, author: "claude" }) : null,
       buttons(btn(t("drills.retry"), () => setUp(), true), btn(t("drills.next"), () => afterDrill())),
     ]);
     loadSummary();
