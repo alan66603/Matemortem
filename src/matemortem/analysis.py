@@ -20,7 +20,7 @@ import chess.pgn
 from matemortem.engine import Evaluation
 from matemortem.mate import check_move
 from matemortem.material import material_swing
-from matemortem.models import Category
+from matemortem.models import Category, Grade
 
 DEFAULT_LIMIT = chess.engine.Limit(depth=18)
 
@@ -36,6 +36,32 @@ class Thresholds:
 
 
 DEFAULT_THRESHOLDS = Thresholds()
+
+# Minimum win-percentage drop for each grade below "good", worst first. The
+# mistake step matches Thresholds.win_drop, so a "mistake" or "blunder" is
+# what would become a drill in an analyzed game.
+GRADE_STEPS: tuple[tuple[float, Grade], ...] = (
+    (30.0, Grade.BLUNDER),
+    (20.0, Grade.MISTAKE),
+    (10.0, Grade.INACCURACY),
+)
+
+
+def grade_move(
+    before: Evaluation, after: Evaluation, color: chess.Color, *, is_best: bool
+) -> tuple[Grade, float]:
+    """Grade a move from the evaluations around it; returns (grade, drop).
+
+    `is_best` says whether it was the engine's first choice. The drop is in
+    the mover's win percentage, never below zero.
+    """
+    drop = max(0.0, before.win_percent(color) - after.win_percent(color))
+    if is_best:
+        return Grade.BEST, drop
+    for step, grade in GRADE_STEPS:
+        if drop >= step:
+            return grade, drop
+    return Grade.GOOD, drop
 
 
 @dataclass(frozen=True)

@@ -19,3 +19,13 @@ class Category(str, Enum):
     @property
     def priority(self) -> int:
         return list(Category).index(self) + 1
+
+
+class Grade(str, Enum):
+    """How good a single move was, judged by the mover's win-percentage drop."""
+
+    BEST = "best"
+    GOOD = "good"
+    INACCURACY = "inaccuracy"
+    MISTAKE = "mistake"
+    BLUNDER = "blunder"

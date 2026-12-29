@@ -12,6 +12,7 @@ import os
 import secrets
 import sqlite3
 import threading
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -27,7 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from matemortem import __version__, db, drills, play
-from matemortem.analysis import Thresholds
+from matemortem.analysis import Thresholds, grade_move
 from matemortem.chesscom import ChessComClient, ChessComError
 from matemortem.engine import EngineService, Evaluation, StockfishNotFoundError
 from matemortem.fetcher import FetchReport, fetch_games
@@ -100,6 +101,15 @@ class EngineMoveIn(BaseModel):
 class EngineEvalIn(BaseModel):
     fen: str
     depth: int = 16
+
+
+class EngineGradeIn(BaseModel):
+    fen: str  # the position the move was played from
+    uci: str
+    depth: int = 14
+
+
+GRADE_CACHE_SIZE = 512
 
 
 def get_conn(request: Request) -> Iterator[sqlite3.Connection]:
@@ -467,6 +477,63 @@ def create_app(
             pv.append(b.san(move))
             b.push(move)
         return {"eval": str(ev), "white_win": round(ev.win_percent(chess.WHITE), 1), "pv": pv}
+
+    # Each grade needs the positions before and after the move. While playing,
+    # one move's "after" is the next move's "before", so remember recent
+    # evaluations and most grades cost one engine search.
+    grade_cache: OrderedDict[tuple[str, int], tuple[Evaluation, list[chess.Move]]] = OrderedDict()
+    grade_lock = threading.Lock()
+
+    def searched(board: chess.Board, depth: int) -> tuple[Evaluation, list[chess.Move]]:
+        terminal = Evaluation.for_terminal(board)
+        if terminal is not None:
+            return terminal, []
+        key = (board.fen(), depth)
+        with grade_lock:
+            if key in grade_cache:
+                grade_cache.move_to_end(key)
+                return grade_cache[key]
+        info = run_engine(lambda e: e.analyse(board, chess.engine.Limit(depth=depth)))
+        result = Evaluation.from_pov(info["score"]), list(info.get("pv", []))
+        with grade_lock:
+            grade_cache[key] = result
+            while len(grade_cache) > GRADE_CACHE_SIZE:
+                grade_cache.popitem(last=False)
+        return result
+
+    @app.post("/api/engine/grade")
+    def engine_grade(body: EngineGradeIn) -> dict[str, Any]:
+        board = playable_board(body.fen)
+        if board.is_game_over():
+            raise HTTPException(400, "the game is over")
+        try:
+            move = chess.Move.from_uci(body.uci)
+        except ValueError:
+            raise HTTPException(400, "bad move") from None
+        if move not in board.legal_moves:
+            raise HTTPException(400, "illegal move")
+        depth = max(1, min(20, body.depth))
+        before, best_pv = searched(board, depth)
+        after_board = board.copy(stack=False)
+        after_board.push(move)
+        after, _ = searched(after_board, depth)
+        best = best_pv[0] if best_pv else None
+        grade, drop = grade_move(before, after, board.turn, is_best=move == best)
+        line = []
+        b = board.copy(stack=False)
+        for m in best_pv[:6]:
+            line.append(b.san(m))
+            b.push(m)
+        return {
+            "grade": grade.value,
+            "drop": round(drop, 1),
+            "san": board.san(move),
+            "best_uci": best.uci() if best else None,
+            "best_pv": line,
+            "eval_before": str(before),
+            "eval_after": str(after),
+            "white_win": round(after.win_percent(chess.WHITE), 1),
+        }
 
     @app.post("/api/fetch", status_code=202)
     def fetch(body: FetchIn, conn: Conn) -> dict[str, Any]:
