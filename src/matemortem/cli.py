@@ -119,6 +119,9 @@ def _build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--depth", type=int, default=18, help="engine depth for the analysis queue")
     sv.add_argument("--no-engine", action="store_true", help="queue runs mate-in-1 checks only")
 
+    mc = sub.add_parser("mcp", help="run the MCP server for Claude over stdio")
+    mc.add_argument("--no-engine", action="store_true", help="no Stockfish (evaluate is off)")
+
     sh = sub.add_parser("show", help="show the mistakes of a stored game")
     sh.add_argument("id", type=int)
     sh.add_argument("--all", action="store_true", help="print every move, not only mistakes")
@@ -449,6 +452,15 @@ def cmd_show(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mcp(args: argparse.Namespace) -> int:
+    # stdout carries the protocol: nothing else may be printed there.
+    from matemortem.mcp_server import run
+
+    _connect(args).close()  # fail early, on stderr, if the database is unusable
+    run(args.db, use_engine=not args.no_engine)
+    return 0
+
+
 COMMANDS = {
     "analyze": cmd_analyze,
     "config": cmd_config,
@@ -458,6 +470,7 @@ COMMANDS = {
     "games": cmd_games,
     "show": cmd_show,
     "serve": cmd_serve,
+    "mcp": cmd_mcp,
 }
 
 
