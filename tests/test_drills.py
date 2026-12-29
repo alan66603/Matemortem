@@ -153,9 +153,11 @@ def test_reanalysis_keeps_progress_and_drops_stale_drills(conn):
 def test_next_due_puts_mate_in_one_first(conn):
     with conn:
         conn.execute("UPDATE drills SET category = 'hung_material' WHERE id = 1")
-    first = drills.next_due(conn, now=NOW + timedelta(seconds=1))
+    # The fixture's drills fall due when they are made, at the real clock.
+    later = datetime.now(timezone.utc) + timedelta(seconds=1)
+    first = drills.next_due(conn, now=later)
     assert first["category"] in ("missed_mate_in_1", "allowed_mate_in_1")
-    hung = drills.next_due(conn, categories=["hung_material"], now=NOW + timedelta(seconds=1))
+    hung = drills.next_due(conn, categories=["hung_material"], now=later)
     assert hung["id"] == 1
 
 
