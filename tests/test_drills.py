@@ -11,7 +11,8 @@ from matemortem.importer import parse_pgn_text
 from matemortem.models import Category
 from tests.conftest import FIXTURES, USER_COLOR, load_game
 
-NOW = datetime(2026, 12, 28, 12, 0, tzinfo=UTC)
+# Drills are made "now", so the tests must not run on a fixed date.
+NOW = datetime.now(UTC).replace(microsecond=0)  # stored times have whole seconds
 
 
 def _position(name, number, color):
