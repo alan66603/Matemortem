@@ -85,6 +85,26 @@ def _drag(page, holder, a, b, flipped=False):
     page.mouse.up()
 
 
+def _open_review(page, server, game_id):
+    """Open a game's review once the worker is done with it. It stores the moves one
+    by one as it analyzes them, so a review opened early holds only the first few."""
+    for _ in range(300):
+        status = page.evaluate(
+            """async (id) => {
+                const { api } = await import('/static/js/api.js');
+                return (await api.get(`/api/games/${id}`)).status;
+            }""",
+            game_id,
+        )
+        if status == "done":
+            break
+        page.wait_for_timeout(100)
+    else:
+        raise AssertionError(f"game {game_id} is still {status}")
+    page.goto(server + f"#/games/{game_id}")
+    page.wait_for_selector(".mm-movelist .mv")
+
+
 def test_import_review_and_drill(server, page):
     page.goto(server + "#/games")
     page.locator(".mm-gear").click()
@@ -353,8 +373,7 @@ def test_what_if_line_in_a_review(server, page):
             return r.id;
         }"""
     )
-    page.goto(server + f"#/games/{game_id}")
-    page.wait_for_selector(".mm-movelist .mv")
+    _open_review(page, server, game_id)
     page.keyboard.press("ArrowRight")
     page.keyboard.press("ArrowRight")  # after 1... e5
 
@@ -400,8 +419,7 @@ def test_moves_in_a_review_do_not_scroll_the_page(server, page):
             return (await api.post('/api/games/free', {uid: 'scroll', start_fen: start, moves})).id;
         }"""
     )
-    page.goto(server + f"#/games/{game_id}")
-    page.wait_for_selector(".mm-movelist .mv")
+    _open_review(page, server, game_id)
     for _ in range(6):
         page.keyboard.press("ArrowRight")
     _drag(page, ".mm-review-board", "e1", "g1")  # what-if: castle now
@@ -425,8 +443,7 @@ def test_a_late_grade_does_not_drop_a_piece_being_dragged(server, page):
             return r.id;
         }"""
     )
-    page.goto(server + f"#/games/{game_id}")
-    page.wait_for_selector(".mm-movelist .mv")
+    _open_review(page, server, game_id)
     page.keyboard.press("End")
     _drag(page, ".mm-review-board", "g1", "f3")
     page.wait_for_selector(".mm-variation")
@@ -469,10 +486,10 @@ def test_comments_from_claude_show_in_the_review(server, e2e_db, page):
             return (await api.post('/api/games/free', body)).id;
         }"""
     )
-    # The worker has no engine here, but it still stores the moves.
+    # The worker has no engine here, but it still stores the moves, one by one.
     conn = db.connect(e2e_db)
-    for _ in range(100):
-        if conn.execute("SELECT count(*) FROM moves WHERE game_id = ?", (game_id,)).fetchone()[0]:
+    for _ in range(300):
+        if db.get_game(conn, game_id)["status"] == "done":
             break
         time.sleep(0.1)
     db.save_comment(
