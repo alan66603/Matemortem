@@ -34,6 +34,16 @@ export function parseFenPieces(fen) {
   return pieces;
 }
 
+function samePieces(a, b) {
+  if (a.size !== b.size) return false;
+  for (const [sq, code] of a) if (b.get(sq) !== code) return false;
+  return true;
+}
+
+function sameList(a = [], b = []) {
+  return a.length === b.length && a.every((x, i) => x === b[i]);
+}
+
 export class Board {
   /**
    * @param {HTMLElement} el container; the board fills its width
@@ -65,19 +75,26 @@ export class Board {
 
   setPosition(fen, { lastMove = null, check = null, animate = true } = {}) {
     const next = parseFenPieces(fen);
-    this._cancelInteraction();
+    // Redrawing the same position (a late engine reply, a status poll) must not
+    // drop a piece the user is dragging.
+    if (!samePieces(this.pieces, next)) {
+      this._cancelInteraction();
+      this._syncPieces(next, animate ? lastMove : null);
+      this.pieces = next;
+    }
     this.lastMove = lastMove;
     this.check = check;
-    this._syncPieces(next, animate ? lastMove : null);
-    this.pieces = next;
     this._renderSquares();
   }
 
   /** dests: Map(from -> [to]); movable: "w" | "b" | null (no moves) */
   setMovable(movable, dests = new Map()) {
+    const sel = this.selected;
+    const keep =
+      sel && movable === this.movable && sameList(this.dests.get(sel), dests.get(sel));
     this.movable = movable;
     this.dests = dests;
-    this._cancelInteraction();
+    if (!keep) this._cancelInteraction();
     this._renderSquares();
   }
 

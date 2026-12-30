@@ -411,6 +411,50 @@ def test_moves_in_a_review_do_not_scroll_the_page(server, page):
     assert page.evaluate("scrollY") == 0
 
 
+def test_a_late_grade_does_not_drop_a_piece_being_dragged(server, page):
+    pending = []
+    page.route("**/api/engine/grade", pending.append)  # answered by hand below
+    page.goto(server + "#/free")
+    page.wait_for_selector(".mm-free-side .mm-prompt")
+    game_id = page.evaluate(
+        """async () => {
+            const { api } = await import('/static/js/api.js');
+            const start = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+            const r = await api.post('/api/games/free',
+                {uid: 'late-grade', start_fen: start, moves: ['e4', 'e5']});
+            return r.id;
+        }"""
+    )
+    page.goto(server + f"#/games/{game_id}")
+    page.wait_for_selector(".mm-movelist .mv")
+    page.keyboard.press("End")
+    _drag(page, ".mm-review-board", "g1", "f3")
+    page.wait_for_selector(".mm-variation")
+    while not pending:
+        page.wait_for_timeout(50)
+
+    # Pick up a black piece, and let the grade of Nf3 come back mid-drag.
+    page.mouse.move(*_square(page, ".mm-review-board", "b8"))
+    page.mouse.down()
+    page.mouse.move(*_square(page, ".mm-review-board", "b7"), steps=3)
+    pending.pop().fulfill(
+        json={
+            "grade": "best",
+            "drop": 0.0,
+            "san": "Nf3",
+            "best_uci": "g1f3",
+            "best_pv": ["Nf3"],
+            "eval_before": "+0.30",
+            "eval_after": "+0.30",
+            "white_win": 55.0,
+        }
+    )
+    page.wait_for_selector(".mm-marker.grade-best")
+    page.mouse.move(*_square(page, ".mm-review-board", "c6"), steps=3)
+    page.mouse.up()
+    page.wait_for_selector(".mm-variation .mv:has-text('Nc6')")
+
+
 def test_comments_from_claude_show_in_the_review(server, e2e_db, page):
     from matemortem import db
 
